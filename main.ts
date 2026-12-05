@@ -494,6 +494,35 @@ export default class SceneCardsPlugin extends Plugin {
         });
 
         this.addCommand({
+            id: 'remove-scene-sequence-fields',
+            name: 'Remove sequence fields from scene files (order is stored in project file)',
+            checkCallback: (checking: boolean) => {
+                if (!this.sceneManager.useOrderManifest) return false;
+                if (!checking) {
+                    void this.sceneManager.removeSequenceFromFrontmatter().then(count => {
+                        this.refreshOpenViews();
+                        new Notice(`Removed sequence from ${count} scene file${count === 1 ? '' : 's'}.`);
+                    });
+                }
+                return true;
+            },
+        });
+
+        this.addCommand({
+            id: 'write-scene-order-to-files',
+            name: 'Write scene order into scene files (sequence)',
+            checkCallback: (checking: boolean) => {
+                if (!this.sceneManager.activeProject) return false;
+                if (!checking) {
+                    void this.sceneManager.writeOrderToFrontmatter().then(count => {
+                        new Notice(`Updated sequence in ${count} scene file${count === 1 ? '' : 's'}.`);
+                    });
+                }
+                return true;
+            },
+        });
+
+        this.addCommand({
             id: 'create-new-project',
             name: 'Create new project',
             callback: () => this.openNewProjectModal(),
@@ -1240,6 +1269,7 @@ export default class SceneCardsPlugin extends Plugin {
     }
 
     onunload(): void {
+        void this.sceneManager?.saveOrderManifest();
         // Issue #238 — clear the periodic autosave interval and any pending
         // debounced save, then do a final immediate flush+persist.
         if (this.writingStatsIntervalId) {
@@ -1733,6 +1763,25 @@ export default class SceneCardsPlugin extends Plugin {
     /**
      * Return the System/ subfolder path for the active project.
      */
+    /**
+     * Turn "Store scene order in project file" on or off.
+     * On: assigns missing scene IDs and writes System/scene-order.json from
+     * the current order. Off: writes the order back into `sequence` fields.
+     */
+    async setSceneOrderManifestEnabled(enabled: boolean): Promise<void> {
+        if (enabled === this.settings.storeSceneOrderInManifest) return;
+        if (!enabled && this.sceneManager.activeProject) {
+            await this.sceneManager.saveOrderManifest();
+            const count = await this.sceneManager.writeOrderToFrontmatter();
+            new Notice(`Scene order written back to ${count} scene file${count === 1 ? '' : 's'}.`);
+        }
+        this.settings.storeSceneOrderInManifest = enabled;
+        await this.saveSettings();
+        await this.sceneManager.initialize(true);
+        this.refreshOpenViews();
+        if (enabled) new Notice('Scene order is now stored in System/scene-order.json.');
+    }
+
     getProjectSystemFolder(): string {
         return `${this.getProjectBaseFolder()}/System`;
     }

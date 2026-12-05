@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unnecessary-type-assertion -- Obsidian's API surface and several untyped third-party libraries force dynamic dispatch; floating promises are intentional in DOM/event handlers; matching enable at end of file */
 import { App, TFile, Notice } from 'obsidian';
 import { Scene } from '../models/Scene';
 import { MetadataParser } from './MetadataParser';
@@ -51,9 +50,31 @@ export class UndoManager {
     private redoStack: UndoAction[] = [];
     /** Callback fired after undo/redo so views can refresh */
     onAfterUndoRedo: (() => void) | null = null;
+    /**
+     * Optional hook that may rewrite scene field updates before they are
+     * written to disk (e.g. to route `sequence` into the scene order
+     * manifest instead of frontmatter).
+     */
+    private updateInterceptor: ((filePath: string, values: Partial<Scene>) => Partial<Scene>) | null = null;
 
     constructor(app: App) {
         this.app = app;
+    }
+
+    setUpdateInterceptor(fn: (filePath: string, values: Partial<Scene>) => Partial<Scene>): void {
+        this.updateInterceptor = fn;
+    }
+
+    /** Write scene field values, passing them through the interceptor first. */
+    private async writeUpdate(action: UndoAction, values: Record<string, unknown>): Promise<void> {
+        const file = this.app.vault.getAbstractFileByPath(action.filePath);
+        if (!file || !(file instanceof TFile)) throw new Error('File not found');
+        let updates = values as Partial<Scene>;
+        if (action.domain === 'scene' && this.updateInterceptor) {
+            updates = this.updateInterceptor(action.filePath, updates);
+            if (Object.keys(updates).length === 0) return;
+        }
+        await MetadataParser.updateFrontmatter(this.app, file, updates);
     }
 
     // ─── Recording ──────────────────────────────────────────────
@@ -198,9 +219,7 @@ export class UndoManager {
     private async applyReverse(action: UndoAction): Promise<void> {
         switch (action.type) {
             case 'update': {
-                const file = this.app.vault.getAbstractFileByPath(action.filePath);
-                if (!file || !(file instanceof TFile)) throw new Error('File not found');
-                await MetadataParser.updateFrontmatter(this.app, file, action.oldValues! as Partial<Scene>);
+                await this.writeUpdate(action, action.oldValues!);
                 break;
             }
             case 'delete': {
@@ -227,9 +246,7 @@ export class UndoManager {
     private async applyForward(action: UndoAction): Promise<void> {
         switch (action.type) {
             case 'update': {
-                const file = this.app.vault.getAbstractFileByPath(action.filePath);
-                if (!file || !(file instanceof TFile)) throw new Error('File not found');
-                await MetadataParser.updateFrontmatter(this.app, file, action.newValues! as Partial<Scene>);
+                await this.writeUpdate(action, action.newValues!);
                 break;
             }
             case 'delete': {
@@ -261,4 +278,3 @@ export class UndoManager {
         }
     }
 }
-/* eslint-enable @typescript-eslint/no-unnecessary-type-assertion -- end of file-wide suppression block opened at line 1 */

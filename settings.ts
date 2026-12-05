@@ -601,6 +601,12 @@ export interface SceneCardsSettings {
     // Scene defaults
     defaultStatus: SceneStatus;
     autoGenerateSequence: boolean;
+    /**
+     * Store scene reading order in `System/scene-order.json` (keyed by stable
+     * scene ID) instead of per-scene `sequence` frontmatter. Reordering then
+     * writes one file, and act changes never move/rename scene files.
+     */
+    storeSceneOrderInManifest: boolean;
     defaultTargetWordCount: number;
     /** User-defined custom statuses appended after the built-in six */
     customStatuses: CustomStatusDef[];
@@ -1001,6 +1007,7 @@ export const DEFAULT_SETTINGS: SceneCardsSettings = {
 
     defaultStatus: 'idea',
     autoGenerateSequence: true,
+    storeSceneOrderInManifest: false,
     defaultTargetWordCount: 800,
     customStatuses: [],
     statusColors: {},
@@ -1321,6 +1328,15 @@ export class SceneCardsSettingTab extends PluginSettingTab {
                 .onChange(async (value) => {
                     this.plugin.settings.autoGenerateSequence = value;
                     await this.plugin.saveSettings();
+                }));
+
+        new Setting(sceneBody)
+            .setName('Store scene order in project file')
+            .setDesc('Keep the reading order in System/scene-order.json instead of a sequence number in every scene. Reordering then changes one file, and moving a scene to another act no longer moves or renames it. Scenes get a permanent ID the first time this is on. Turning it off writes the order back into the scenes.')
+            .addToggle(toggle => toggle
+                .setValue(this.plugin.settings.storeSceneOrderInManifest)
+                .onChange(async (value) => {
+                    await this.plugin.setSceneOrderManifestEnabled(value);
                 }));
 
         new Setting(sceneBody)

@@ -3,6 +3,7 @@ import { StoryLineProject, deriveProjectFolders, deriveProjectFoldersFromFilePat
 import { MetadataParser, setWordcountLocale, setSceneTitleToStemMap } from './MetadataParser';
 import { normalizeStoryLineLocale, resolveLocale, DEFAULT_STORYLINE_LOCALE, AUTO_DETECT_LOCALE, type StoryLineLocale } from '../utils/locale';
 import { UndoManager } from './UndoManager';
+import { SceneOrderManifest } from './SceneOrderManifest';
 import { SceneQueryService, ISceneStore } from './SceneQueryService';
 import { formatActChapterPrefix, sanitizeActChapterForPath, compareActChapter } from '../utils/actChapter';
 import type SceneCardsPlugin from '../main';
@@ -47,6 +48,16 @@ interface SceneUpdateOptions {
     moveFile?: boolean;
 }
 
+/** Where an archived scene came from, stored in its frontmatter. */
+interface ArchivedFrom {
+    /** Vault-relative folder the scene file was in. */
+    folder: string;
+    /** ID (or path) of the scene that came before it; null if it was first. */
+    after: string | null;
+    /** ID (or path) of the scene that came after it; null if it was last. */
+    before: string | null;
+}
+
 export interface SceneFilenameSyncChange {
     currentPath: string;
     newPath: string;
@@ -66,6 +77,17 @@ export class SceneManager implements ISceneStore {
     private initialized = false;
     private _activeProject: StoryLineProject | null = null;
     public undoManager: UndoManager;
+    /** Per-project scene order manifest (System/scene-order.json). */
+    private orderManifest: SceneOrderManifest;
+    /**
+     * Manifest mode only: authoritative in-memory reading order keyed by
+     * stable scene ID. Frontmatter `sequence` values are ignored for scenes
+     * listed here.
+     */
+    private sequenceById: Map<string, number> = new Map();
+    /** Scene files that still need their generated `id` written to frontmatter. */
+    private pendingIdWrites: Set<string> = new Set();
+    private manifestSaveTimer: number | null = null;
     /** Read-only query service for filtering, sorting, aggregation */
     public readonly queryService: SceneQueryService;
     /** Monotonically increasing version — bumped on every scene mutation */
@@ -118,7 +140,9 @@ export class SceneManager implements ISceneStore {
         this.app = app;
         this.plugin = plugin;
         this.undoManager = new UndoManager(app);
+        this.undoManager.setUpdateInterceptor((filePath, values) => this.interceptSequenceUpdate(filePath, values));
         this.queryService = new SceneQueryService(this);
+        this.orderManifest = new SceneOrderManifest(app, () => this.plugin.getProjectSystemFolder());
     }
 
     // ── ISceneStore implementation ─────────────────────────
@@ -929,6 +953,7 @@ export class SceneManager implements ISceneStore {
         await this.scanFolderAdapter(sceneFolder);
         const notesFolder = this.getNotesFolder();
         await this.scanFolderAdapter(notesFolder, true);
+        await this.reconcileOrderManifest();
         this.initialized = true;
         this.bumpVersion();
     }
@@ -942,7 +967,7 @@ export class SceneManager implements ISceneStore {
         if (filePath.split('/').some(segment => segment === '_snapshots' || segment === '.snapshots')) return false; // issue #100 — snapshots aren't scenes
         const scene = MetadataParser.parseContent(content, filePath);
         if (scene) {
-            this.scenes.set(filePath, scene);
+            this.indexScene(filePath, scene);
             this.bumpVersion(filePath);
             return true;
         }
@@ -969,7 +994,7 @@ export class SceneManager implements ISceneStore {
                 const content = await adapter.read(f);
                 const scene = MetadataParser.parseContent(content, f);
                 if (scene && (!corkboardNotesOnly || scene.corkboardNote === true)) {
-                    this.scenes.set(f, scene);
+                    this.scenes.set(f, scene); // reconciled by reconcileOrderManifest()
                 }
             } catch { /* file unreadable — skip */ }
         }
@@ -1130,7 +1155,14 @@ export class SceneManager implements ISceneStore {
         const extraFm = isNote ? undefined : this.parseDefaultSceneFrontmatter();
 
         // Generate content
-        const content = MetadataParser.generateSceneContent(sceneData, undefined, extraFm);
+        // Manifest mode: the reading order lives in System/scene-order.json,
+        // so the new file is written without a `sequence` field.
+        const storeOrderInManifest = !isNote && this.useOrderManifest;
+        const content = MetadataParser.generateSceneContent(
+            storeOrderInManifest ? { ...sceneData, sequence: undefined } : sceneData,
+            undefined,
+            extraFm,
+        );
 
         // Create file
         const file = await this.app.vault.create(filePath, content);
@@ -1141,7 +1173,8 @@ export class SceneManager implements ISceneStore {
         // Add to index
         const scene = await MetadataParser.parseFile(this.app, file);
         if (scene) {
-            this.scenes.set(file.path, scene);
+            if (storeOrderInManifest) scene.sequence = sceneData.sequence;
+            this.indexScene(file.path, scene);
             this.bumpVersion(file.path);
         }
 
@@ -1169,6 +1202,14 @@ export class SceneManager implements ISceneStore {
             this.undoManager.recordUpdate(filePath, oldSnap as unknown as Record<string, unknown>, updates, label);
         }
 
+        // Manifest mode: `sequence` goes to System/scene-order.json, not the
+        // scene file. A sequence-only update touches no scene file at all.
+        updates = this.interceptSequenceUpdate(filePath, updates);
+        if (Object.keys(updates).length === 0) {
+            this.bumpVersion(filePath);
+            return filePath;
+        }
+
         // Issue #212 — populate the title→fileStem map so setup/payoff wikilinks
         // are written as `[[stem|title]]`, letting Obsidian’s graph resolve the
         // link to the real file while StoryLine still matches by title.
@@ -1188,7 +1229,7 @@ export class SceneManager implements ISceneStore {
         // Refresh index
         const scene = await MetadataParser.parseFile(this.app, file);
         if (scene) {
-            this.scenes.set(filePath, scene);
+            this.indexScene(filePath, scene);
             this.bumpVersion(filePath);
         }
 
@@ -1196,7 +1237,9 @@ export class SceneManager implements ISceneStore {
 
         // Act changes are metadata-only unless the caller explicitly requested
         // a physical scene move.
-        if (options.moveFile && updates.act !== undefined && oldSnap && updates.act !== oldSnap.act) {
+        // Manifest mode never moves or renames scene files for act changes.
+        if (options.moveFile && !this.useOrderManifest
+            && updates.act !== undefined && oldSnap && updates.act !== oldSnap.act) {
             currentPath = await this.relocateSceneForAct(filePath, updates.act);
         }
 
@@ -1275,7 +1318,7 @@ export class SceneManager implements ISceneStore {
         const movedFile = this.app.vault.getAbstractFileByPath(newPath);
         if (movedFile && movedFile instanceof TFile) {
             const updated = await MetadataParser.parseFile(this.app, movedFile);
-            if (updated) this.scenes.set(newPath, updated);
+            if (updated) this.indexScene(newPath, updated);
         }
         this.bumpVersion(newPath);
 
@@ -1392,7 +1435,7 @@ export class SceneManager implements ISceneStore {
             const updated = this.app.vault.getAbstractFileByPath(change.newPath);
             if (updated instanceof TFile) {
                 const scene = await MetadataParser.parseFile(this.app, updated);
-                if (scene) this.scenes.set(change.newPath, scene);
+                if (scene) this.indexScene(change.newPath, scene);
             }
             this.scenes.delete(change.currentPath);
             await this.migrateCorkboardPosition(change.currentPath, change.newPath);
@@ -1442,7 +1485,7 @@ export class SceneManager implements ISceneStore {
             const movedFile = this.app.vault.getAbstractFileByPath(newPath);
             if (movedFile && movedFile instanceof TFile) {
                 const updated = await MetadataParser.parseFile(this.app, movedFile);
-                if (updated) this.scenes.set(newPath, updated);
+                if (updated) this.indexScene(newPath, updated);
             }
             this.bumpVersion(newPath);
             return newPath;
@@ -1491,7 +1534,7 @@ export class SceneManager implements ISceneStore {
             corkboardNote: false,
             plotgridOrigin: undefined,
         };
-        if (fm.sequence === undefined) {
+        if (fm.sequence === undefined && !this.useOrderManifest) {
             updates.sequence = this.getNextSequence();
         }
 
@@ -1501,7 +1544,7 @@ export class SceneManager implements ISceneStore {
         // Index the file so moveNoteToSceneFolder can reference it
         const parsed = await MetadataParser.parseFile(this.app, file);
         if (parsed) {
-            this.scenes.set(filePath, parsed);
+            this.indexScene(filePath, parsed);
             this.bumpVersion(filePath);
         }
 
@@ -1511,6 +1554,14 @@ export class SceneManager implements ISceneStore {
         return newPath;
     }
 
+    /**
+     * Move a scene to the Archive folder.
+     *
+     * Before moving, the scene's place in the book is recorded in its own
+     * frontmatter as `archivedFrom` (original folder plus the scenes either
+     * side of it), so restoreScene() can put it back where it was. This
+     * works with or without the scene order manifest.
+     */
     async archiveScene(filePath: string): Promise<string> {
         const file = this.app.vault.getAbstractFileByPath(filePath);
         if (!file || !(file instanceof TFile)) {
@@ -1522,7 +1573,30 @@ export class SceneManager implements ISceneStore {
         const archiveFolder = this.getArchiveFolder();
         await this.ensureFolder(archiveFolder);
 
-        const newPath = normalizePath(`${archiveFolder}/${file.name}`);
+        // Remember where the scene sat, by stable ID (or path when a
+        // neighbour has no ID yet).
+        if (scene && !scene.corkboardNote) {
+            const ordered = this.getAllScenes()
+                .filter(s => !s.corkboardNote)
+                .sort((a, b) => SceneManager.compareSceneOrder(a, b));
+            const index = ordered.findIndex(s => s.filePath === filePath);
+            if (index >= 0) {
+                const ref = (s: Scene | undefined): string | null => (s ? (s.id ?? s.filePath) : null);
+                const archivedFrom: ArchivedFrom = {
+                    folder: file.parent?.path ?? this.getSceneFolder(),
+                    after: ref(ordered[index - 1]),
+                    before: ref(ordered[index + 1]),
+                };
+                try {
+                    await this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+                        fm.archivedFrom = archivedFrom;
+                    });
+                } catch { /* unparseable frontmatter — archive without a position */ }
+            }
+        }
+
+        let newPath = normalizePath(`${archiveFolder}/${file.name}`);
+        newPath = this.getFreePath(newPath, 'archived');
 
         // Remove from active index
         this.scenes.delete(filePath);
@@ -1530,15 +1604,19 @@ export class SceneManager implements ISceneStore {
 
         // Move the file
         await this.app.fileManager.renameFile(file, newPath);
+        if (this.useOrderManifest) await this.saveOrderManifest();
 
         new Notice(`"${scene?.title || file.basename}" archived`);
         return newPath;
     }
 
     /**
-     * Restore a scene from the Archive/ folder back to Scenes/.
-     * Handles filename collisions and assigns a new sequence number
-     * to avoid clashing with existing scenes.
+     * Restore a scene from the Archive folder.
+     *
+     * When the scene carries an `archivedFrom` record it goes back to its
+     * original folder and position (next to the scenes it sat between).
+     * Otherwise it falls back to the old behaviour: top of the scene folder,
+     * appended to the end of the order.
      */
     async restoreScene(filePath: string): Promise<string> {
         const file = this.app.vault.getAbstractFileByPath(filePath);
@@ -1548,39 +1626,97 @@ export class SceneManager implements ISceneStore {
         }
 
         const sceneFolder = this.getSceneFolder();
-        await this.ensureFolder(sceneFolder);
-        let newPath = normalizePath(`${sceneFolder}/${file.name}`);
-
-        // Handle filename collision — append " (restored)" if needed
-        if (this.app.vault.getAbstractFileByPath(newPath)) {
-            const baseName = file.basename;
-            newPath = normalizePath(`${sceneFolder}/${baseName} (restored).md`);
-            // If even that exists, add a number
-            let counter = 2;
-            while (this.app.vault.getAbstractFileByPath(newPath)) {
-                newPath = normalizePath(`${sceneFolder}/${baseName} (restored ${counter}).md`);
-                counter++;
-            }
-        }
+        const archivedFrom = this.readArchivedFrom(file);
+        const targetFolder = archivedFrom?.folder && this.isWithinFolder(archivedFrom.folder, sceneFolder)
+            ? normalizePath(archivedFrom.folder)
+            : sceneFolder;
+        await this.ensureFolder(targetFolder);
+        const newPath = this.getFreePath(normalizePath(`${targetFolder}/${file.name}`), 'restored');
 
         await this.app.fileManager.renameFile(file, newPath);
 
-        // Re-index at new path
+        let restoredToPlace = false;
         const movedFile = this.app.vault.getAbstractFileByPath(newPath);
         if (movedFile && movedFile instanceof TFile) {
+            const placed = archivedFrom ? this.getRestoredSequence(archivedFrom) : undefined;
+            restoredToPlace = placed !== undefined;
+            const newSeq = placed ?? this.getNextSequence();
+
+            if (this.useOrderManifest) {
+                // Only the restored file is touched: drop the position record.
+                await this.app.fileManager.processFrontMatter(movedFile, (fm: Record<string, unknown>) => {
+                    delete fm.archivedFrom;
+                });
+            } else {
+                await this.app.fileManager.processFrontMatter(movedFile, (fm: Record<string, unknown>) => {
+                    delete fm.archivedFrom;
+                    fm.sequence = newSeq;
+                });
+            }
+
             const scene = await MetadataParser.parseFile(this.app, movedFile);
             if (scene) {
-                // Assign a new sequence number at the end to avoid clashes
-                const newSeq = this.getNextSequence();
-                await MetadataParser.updateFrontmatter(this.app, movedFile, { sequence: newSeq });
+                if (scene.id) this.sequenceById.delete(scene.id);
                 scene.sequence = newSeq;
-                this.scenes.set(newPath, scene);
+                this.indexScene(newPath, scene);
                 this.bumpVersion(newPath);
             }
+            // A fractional slot (e.g. 2.5) is turned back into whole numbers.
+            if (restoredToPlace) await this.globalResequence();
         }
 
-        new Notice(`"${file.basename}" restored from archive (sequence renumbered)`);
+        new Notice(restoredToPlace
+            ? `"${file.basename}" restored to its original place`
+            : `"${file.basename}" restored from archive (added at the end)`);
         return newPath;
+    }
+
+    /** Read and validate a scene's `archivedFrom` record. */
+    private readArchivedFrom(file: TFile): ArchivedFrom | null {
+        const raw: unknown = this.app.metadataCache.getFileCache(file)?.frontmatter?.archivedFrom;
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+        const rec = raw as Record<string, unknown>;
+        const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
+        return {
+            folder: str(rec.folder) ?? '',
+            after: str(rec.after),
+            before: str(rec.before),
+        };
+    }
+
+    /**
+     * Work out a sequence that slots a restored scene back between its old
+     * neighbours. Prefers the scene that came before it, then the one after.
+     * `after: null` means it was the first scene. Returns undefined when
+     * neither neighbour can be found (caller appends at the end).
+     */
+    private getRestoredSequence(from: ArchivedFrom): number | undefined {
+        const active = this.getAllScenes().filter(s => !s.corkboardNote);
+        const find = (ref: string | null): Scene | undefined => (ref
+            ? active.find(s => s.id === ref) ?? active.find(s => normalizePath(s.filePath) === normalizePath(ref))
+            : undefined);
+
+        const after = find(from.after);
+        if (after?.sequence !== undefined) return after.sequence + 0.5;
+        const before = find(from.before);
+        if (before?.sequence !== undefined) return before.sequence - 0.5;
+        if (from.after === null) return 0.5; // it was the very first scene
+        return undefined;
+    }
+
+    /** Return `path`, or `<name> (<suffix>[ n]).md` if that path is taken. */
+    private getFreePath(path: string, suffix: string): string {
+        if (!this.app.vault.getAbstractFileByPath(path)) return path;
+        const slash = path.lastIndexOf('/');
+        const folder = path.slice(0, slash);
+        const base = path.slice(slash + 1).replace(/\.md$/, '');
+        let candidate = normalizePath(`${folder}/${base} (${suffix}).md`);
+        let counter = 2;
+        while (this.app.vault.getAbstractFileByPath(candidate)) {
+            candidate = normalizePath(`${folder}/${base} (${suffix} ${counter}).md`);
+            counter++;
+        }
+        return candidate;
     }
 
     /**
@@ -1699,12 +1835,266 @@ export class SceneManager implements ISceneStore {
                 if (cc !== 0) return cc;
                 return (a.sequence ?? 0) - (b.sequence ?? 0);
             });
+        if (this.useOrderManifest) {
+            // Renumber in memory and write the single manifest file.
+            for (let i = 0; i < list.length; i++) {
+                const scene = this.scenes.get(list[i].filePath) ?? list[i];
+                scene.sequence = i + 1;
+                list[i].sequence = i + 1;
+                if (scene.id) this.sequenceById.set(scene.id, i + 1);
+            }
+            this.bumpVersion();
+            await this.saveOrderManifest();
+            return;
+        }
         for (let i = 0; i < list.length; i++) {
             const want = i + 1;
             if (list[i].sequence !== want) {
                 await this.updateScene(list[i].filePath, { sequence: want });
             }
         }
+    }
+
+    // ────────────────────────────────────
+    //  Scene order manifest (opt-in)
+    // ────────────────────────────────────
+
+    /**
+     * True when scene order is stored in `System/scene-order.json` instead of
+     * per-scene `sequence` frontmatter ("Store scene order in project file").
+     */
+    get useOrderManifest(): boolean {
+        return this.plugin.settings.storeSceneOrderInManifest === true && !!this._activeProject;
+    }
+
+    /** Same ordering as globalResequence(), with a deterministic tiebreak. */
+    private static compareSceneOrder(a: Scene, b: Scene): number {
+        const ac = compareActChapter(a.act, b.act);
+        if (ac !== 0) return ac;
+        const cc = compareActChapter(a.chapter, b.chapter);
+        if (cc !== 0) return cc;
+        const sc = (a.sequence ?? 0) - (b.sequence ?? 0);
+        if (sc !== 0) return sc;
+        return a.filePath.localeCompare(b.filePath);
+    }
+
+    /**
+     * Put a parsed scene into the index. In manifest mode the scene's
+     * `sequence` comes from the manifest (by stable ID), not frontmatter.
+     */
+    private indexScene(filePath: string, scene: Scene): void {
+        if (this.useOrderManifest && !scene.corkboardNote) {
+            this.applyManifestOrder(filePath, scene);
+        }
+        this.scenes.set(filePath, scene);
+    }
+
+    private applyManifestOrder(filePath: string, scene: Scene): void {
+        if (!scene.id) {
+            // The file may simply not have received its pending `id` write
+            // yet — reuse the ID we already assigned in memory.
+            const previous = this.scenes.get(filePath);
+            scene.id = previous?.id ?? crypto.randomUUID();
+            this.queueIdWrite(filePath);
+        } else if (this.isIdUsedElsewhere(scene.id, filePath)) {
+            // A copied/duplicated file carries the original's ID. The file
+            // seen later (the copy) gets a fresh one.
+            scene.id = crypto.randomUUID();
+            this.queueIdWrite(filePath);
+        }
+
+        const known = this.sequenceById.get(scene.id);
+        if (known !== undefined) {
+            scene.sequence = known;
+            return;
+        }
+        // Not in the manifest yet (new, hand-made or restored scene): keep a
+        // frontmatter sequence if present, otherwise append at the end.
+        if (scene.sequence === undefined) scene.sequence = this.getNextSequence();
+        this.sequenceById.set(scene.id, scene.sequence);
+        this.scheduleManifestSave();
+    }
+
+    private isIdUsedElsewhere(id: string, filePath: string): boolean {
+        for (const [path, other] of this.scenes) {
+            if (path === filePath || other.id !== id || other.corkboardNote) continue;
+            // Ignore stale index entries left behind by a rename/move that
+            // hasn't been cleaned up yet — only a real second file counts.
+            if (this.app.vault.getAbstractFileByPath(path) instanceof TFile) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Manifest mode: strip `sequence` from a frontmatter update and apply it
+     * to the in-memory order + manifest instead. Returns the remaining
+     * updates (unchanged when manifest mode is off).
+     */
+    private interceptSequenceUpdate(filePath: string, updates: Partial<Scene>): Partial<Scene> {
+        if (!this.useOrderManifest || !('sequence' in updates)) return updates;
+        const scene = this.scenes.get(filePath);
+        if (!scene || scene.corkboardNote) return updates;
+        const { sequence, ...rest } = updates;
+        if (typeof sequence === 'number' && Number.isFinite(sequence)) {
+            scene.sequence = sequence;
+            if (scene.id) this.sequenceById.set(scene.id, sequence);
+            this.scheduleManifestSave();
+        }
+        return rest;
+    }
+
+    /**
+     * Load the manifest after a full scan and make it consistent with the
+     * scenes on disk: assign missing IDs, resolve duplicate IDs (the oldest
+     * file keeps the ID), place unlisted scenes, renumber 1..N in memory and
+     * save. When no manifest exists yet this is the one-off migration from
+     * frontmatter `sequence` values.
+     */
+    private async reconcileOrderManifest(): Promise<void> {
+        this.sequenceById.clear();
+        this.pendingIdWrites.clear();
+        if (!this.useOrderManifest) return;
+
+        const order = await this.orderManifest.load();
+        const scenes = this.getAllScenes().filter(s => !s.corkboardNote);
+
+        const byId = new Map<string, Scene[]>();
+        for (const scene of scenes) {
+            if (!scene.id) continue;
+            const group = byId.get(scene.id) ?? [];
+            group.push(scene);
+            byId.set(scene.id, group);
+        }
+        const ctime = (s: Scene): number => {
+            const f = this.app.vault.getAbstractFileByPath(s.filePath);
+            return f instanceof TFile ? f.stat.ctime : Number.MAX_SAFE_INTEGER;
+        };
+        for (const group of byId.values()) {
+            if (group.length < 2) continue;
+            group.sort((a, b) => ctime(a) - ctime(b) || a.filePath.localeCompare(b.filePath));
+            for (const copy of group.slice(1)) copy.id = undefined;
+        }
+        for (const scene of scenes) {
+            if (!scene.id) {
+                scene.id = crypto.randomUUID();
+                this.pendingIdWrites.add(scene.filePath);
+            }
+        }
+
+        if (order) {
+            const position = new Map(order.map((id, i) => [id, i + 1]));
+            const listed = scenes.filter(s => position.has(s.id!));
+            for (const scene of listed) scene.sequence = position.get(scene.id!);
+            let next = listed.length;
+            for (const scene of scenes) {
+                if (!position.has(scene.id!) && scene.sequence === undefined) scene.sequence = ++next;
+            }
+        } else {
+            // Migration: start from frontmatter sequences.
+            let next = Math.max(0, ...scenes.map(s => s.sequence ?? 0));
+            for (const scene of scenes) {
+                if (scene.sequence === undefined) scene.sequence = ++next;
+            }
+        }
+
+        scenes.sort((a, b) => SceneManager.compareSceneOrder(a, b));
+        scenes.forEach((scene, i) => {
+            scene.sequence = i + 1;
+            this.sequenceById.set(scene.id!, i + 1);
+        });
+
+        await this.saveOrderManifest();
+        await this.flushPendingIdWrites();
+    }
+
+    private scheduleManifestSave(): void {
+        if (!this.initialized) return; // reconcileOrderManifest() saves at the end of initialize
+        if (this.manifestSaveTimer !== null) window.clearTimeout(this.manifestSaveTimer);
+        this.manifestSaveTimer = window.setTimeout(() => {
+            this.manifestSaveTimer = null;
+            void this.saveOrderManifest();
+        }, 300);
+    }
+
+    /** Write the manifest now (cancels any pending debounced save). */
+    async saveOrderManifest(): Promise<void> {
+        if (this.manifestSaveTimer !== null) {
+            window.clearTimeout(this.manifestSaveTimer);
+            this.manifestSaveTimer = null;
+        }
+        if (!this.useOrderManifest) return;
+        const ordered = this.getAllScenes()
+            .filter(s => !s.corkboardNote && s.id)
+            .sort((a, b) => SceneManager.compareSceneOrder(a, b));
+        await this.orderManifest.save(ordered.map(s => s.id!));
+        await this.flushPendingIdWrites();
+    }
+
+    private queueIdWrite(filePath: string): void {
+        this.pendingIdWrites.add(filePath);
+        this.scheduleManifestSave();
+    }
+
+    /** Write generated IDs into scene frontmatter (once per scene). */
+    private async flushPendingIdWrites(): Promise<void> {
+        const paths = Array.from(this.pendingIdWrites);
+        this.pendingIdWrites.clear();
+        for (const path of paths) {
+            const scene = this.scenes.get(path);
+            const file = this.app.vault.getAbstractFileByPath(path);
+            if (!scene?.id || !(file instanceof TFile)) continue;
+            const id = scene.id;
+            try {
+                await this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+                    fm.id = id;
+                });
+            } catch { /* file vanished or unparseable — retried on next load */ }
+        }
+    }
+
+    /**
+     * Write the current reading order back into each scene's `sequence`
+     * frontmatter (only where it differs). Used when switching manifest mode
+     * off so the classic per-file order is correct again.
+     */
+    async writeOrderToFrontmatter(): Promise<number> {
+        let written = 0;
+        const scenes = this.getAllScenes()
+            .filter(s => !s.corkboardNote)
+            .sort((a, b) => SceneManager.compareSceneOrder(a, b));
+        for (let i = 0; i < scenes.length; i++) {
+            const file = this.app.vault.getAbstractFileByPath(scenes[i].filePath);
+            if (!(file instanceof TFile)) continue;
+            const current: unknown = this.app.metadataCache.getFileCache(file)?.frontmatter?.sequence;
+            if (current === i + 1) continue;
+            await this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+                fm.sequence = i + 1;
+            });
+            written++;
+        }
+        return written;
+    }
+
+    /**
+     * Manifest mode clean-up: remove the now-unused `sequence` field from
+     * scene files. Returns the number of files changed.
+     */
+    async removeSequenceFromFrontmatter(): Promise<number> {
+        if (!this.useOrderManifest) return 0;
+        await this.saveOrderManifest();
+        let written = 0;
+        for (const scene of this.getAllScenes()) {
+            if (scene.corkboardNote) continue;
+            const file = this.app.vault.getAbstractFileByPath(scene.filePath);
+            if (!(file instanceof TFile)) continue;
+            const fm = this.app.metadataCache.getFileCache(file)?.frontmatter;
+            if (!fm || !('sequence' in fm)) continue;
+            await this.app.fileManager.processFrontMatter(file, (data: Record<string, unknown>) => {
+                delete data.sequence;
+            });
+            written++;
+        }
+        return written;
     }
 
     /**
@@ -1725,7 +2115,7 @@ export class SceneManager implements ISceneStore {
 
         const scene = await MetadataParser.parseFile(this.app, file);
         if (scene && (inSceneFolder || scene.corkboardNote === true)) {
-            this.scenes.set(file.path, scene);
+            this.indexScene(file.path, scene);
         } else {
             this.scenes.delete(file.path);
         }
@@ -1772,7 +2162,7 @@ export class SceneManager implements ISceneStore {
         if (file.extension === 'md' && (inSceneFolder || inNotesFolder)) {
             const scene = await MetadataParser.parseFile(this.app, file);
             if (scene && (inSceneFolder || scene.corkboardNote === true)) {
-                this.scenes.set(file.path, scene);
+                this.indexScene(file.path, scene);
                 if (!scene.corkboardNote && inSceneFolder) {
                     await this.plugin.snapshotManager?.renameSceneSnapshots(oldPath, file.path);
                     if (!isFilenameSyncRename) {
@@ -2946,7 +3336,7 @@ export class SceneManager implements ISceneStore {
         if (titleA) updatesA.title = titleA;
         await MetadataParser.updateFrontmatter(this.app, file, updatesA);
         const parsedA = await MetadataParser.parseFile(this.app, file);
-        if (parsedA) this.scenes.set(file.path, parsedA);
+        if (parsedA) this.indexScene(file.path, parsedA);
         this.bumpVersion(file.path);
 
         // Shift sequence numbers for all scenes after the original
@@ -3055,7 +3445,7 @@ export class SceneManager implements ISceneStore {
         if (!primaryFile || !(primaryFile instanceof TFile)) throw new Error('Primary scene file not found');
         await MetadataParser.updateFrontmatter(this.app, primaryFile, updates);
         const parsed = await MetadataParser.parseFile(this.app, primaryFile);
-        if (parsed) this.scenes.set(primaryFile.path, parsed);
+        if (parsed) this.indexScene(primaryFile.path, parsed);
         this.bumpVersion(primaryFile.path);
 
         // Delete the other scenes
