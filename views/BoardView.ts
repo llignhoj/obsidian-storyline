@@ -1973,6 +1973,70 @@ export class BoardView extends ItemView {
     /**
      * Render a single board column
      */
+    /** Drag type used when a chapter column header is being dragged. */
+    private static readonly CHAPTER_DRAG_TYPE = 'text/storyline-chapter';
+
+    /**
+     * Make a chapter column draggable by its header and accept other
+     * chapter columns dropped onto it. Capture-phase listeners keep the
+     * card/body drop handlers from swallowing a chapter drop.
+     */
+    private enableChapterColumnDrag(column: HTMLElement, header: HTMLElement, chapter: number): void {
+        const type = BoardView.CHAPTER_DRAG_TYPE;
+        const isChapterDrag = (e: DragEvent): boolean =>
+            Array.from(e.dataTransfer?.types ?? []).includes(type);
+
+        header.draggable = true;
+        header.addClass('story-line-column-header-draggable');
+        header.setAttribute('aria-label', 'Drag to move this chapter');
+        header.addEventListener('dragstart', (e) => {
+            e.dataTransfer?.setData(type, String(chapter));
+            if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+            column.addClass('is-dragging-chapter');
+        });
+        header.addEventListener('dragend', () => {
+            column.removeClass('is-dragging-chapter');
+        });
+
+        // Left half of the column = drop before it, right half = after it.
+        const isAfter = (e: DragEvent): boolean => {
+            const rect = column.getBoundingClientRect();
+            return e.clientX > rect.left + rect.width / 2;
+        };
+        const clearIndicator = (): void => column.removeClass('chapter-drop-before', 'chapter-drop-after');
+
+        column.addEventListener('dragover', (e) => {
+            if (!isChapterDrag(e)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const after = isAfter(e);
+            column.toggleClass('chapter-drop-after', after);
+            column.toggleClass('chapter-drop-before', !after);
+        }, true);
+        column.addEventListener('dragleave', (e) => {
+            if (!column.contains(e.relatedTarget as Node)) clearIndicator();
+        }, true);
+        column.addEventListener('drop', (e) => {
+            if (!isChapterDrag(e)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            clearIndicator();
+            const from = parseInt(e.dataTransfer?.getData(type) ?? '', 10);
+            if (!Number.isInteger(from) || from === chapter) return;
+            void this.moveChapterAndRefresh(from, chapter, isAfter(e));
+        }, true);
+    }
+
+    private async moveChapterAndRefresh(from: number, target: number, placeAfter: boolean): Promise<void> {
+        const name = this.sceneManager.getChapterLabel(from)
+            ?? this.sceneManager.getChapterDescription(from);
+        const moved = await this.sceneManager.moveChapter(from, target, placeAfter);
+        if (!moved) return;
+        this.plugin.viewSnapshotService.scheduleAutoSave();
+        this.refreshBoard();
+        new Notice(`Moved ${name ? `"${name}"` : `Chapter ${from}`} ${placeAfter ? 'after' : 'before'} Chapter ${target}`);
+    }
+
     private renderColumn(board: HTMLElement, title: string, scenes: Scene[]): void {
         const column = board.createDiv('story-line-column');
         column.setAttribute('data-group', title);
@@ -1994,6 +2058,13 @@ export class BoardView extends ItemView {
                 cls: 'story-line-column-description',
                 text: columnDesc,
             });
+        }
+
+        // Chapter columns can be dragged by their header to move the whole
+        // chapter (and its scenes) to another position.
+        const chapterMatch = this.groupBy === 'chapter' ? title.match(/^Chapter\s+(\d+)$/) : null;
+        if (chapterMatch && !isMobile) {
+            this.enableChapterColumnDrag(column, header, parseInt(chapterMatch[1], 10));
         }
 
         // Right-click context menu on column header
@@ -2155,6 +2226,7 @@ export class BoardView extends ItemView {
                 break;
         }
 
+
         // Build the visual order (same multi-key sort the display uses)
         const ordered = [...columnScenes].sort((a, b) => {
             const actCmp = compareActChapter(a.act, b.act);
@@ -2238,6 +2310,7 @@ export class BoardView extends ItemView {
                 break;
             }
         }
+
 
         // Build visual order and append dragged scene at the end
         const ordered = [...columnScenes].sort((a, b) => {
@@ -3001,6 +3074,24 @@ export class BoardView extends ItemView {
         } else if (chMatch) {
             const chNum = parseInt(chMatch[1], 10);
             const currentLabel = this.sceneManager.getChapterLabel(chNum) || '';
+
+            const slots = this.sceneManager.getChapterSlots();
+            const slotIndex = slots.indexOf(chNum);
+            if (slotIndex > 0) {
+                menu.addItem(item => {
+                    item.setTitle('Move chapter left')
+                        .setIcon('arrow-left')
+                        .onClick(() => { void this.moveChapterAndRefresh(chNum, slots[slotIndex - 1], false); });
+                });
+            }
+            if (slotIndex >= 0 && slotIndex < slots.length - 1) {
+                menu.addItem(item => {
+                    item.setTitle('Move chapter right')
+                        .setIcon('arrow-right')
+                        .onClick(() => { void this.moveChapterAndRefresh(chNum, slots[slotIndex + 1], true); });
+                });
+            }
+            if (slotIndex >= 0 && slots.length > 1) menu.addSeparator();
 
             // Issue #220 — insert a new chapter before or after this column,
             // renumbering existing chapters (and their scenes) to make room.

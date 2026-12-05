@@ -14356,3 +14356,20 @@ body.sl-focus-active-global.sl-focus-dim-text .markdown-source-view.mod-cm6 .cm-
 .sl-series-delete:hover {
     color: var(--text-error);
 }
+
+/* Chapter columns: drag the header to move the whole chapter */
+.story-line-column-header-draggable {
+    cursor: grab;
+}
+.story-line-column-header-draggable:active {
+    cursor: grabbing;
+}
+.story-line-column.is-dragging-chapter {
+    opacity: 0.5;
+}
+.story-line-column.chapter-drop-before {
+    box-shadow: inset 4px 0 0 var(--interactive-accent);
+}
+.story-line-column.chapter-drop-after {
+    box-shadow: inset -4px 0 0 var(--interactive-accent);
+}

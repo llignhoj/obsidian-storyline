@@ -2529,6 +2529,89 @@ export class SceneManager implements ISceneStore {
         return beforeChapter;
     }
 
+    /**
+     * Numeric chapters in play: defined chapters plus any chapter number
+     * used by a scene, ascending.
+     */
+    getChapterSlots(): number[] {
+        const used = new Set<number>(this.getDefinedChapters());
+        for (const scene of this.scenes.values()) {
+            if (scene.corkboardNote || scene.chapter === undefined || scene.chapter === '') continue;
+            const n = Number(scene.chapter);
+            if (Number.isInteger(n)) used.add(n);
+        }
+        return Array.from(used).sort((a, b) => a - b);
+    }
+
+    /**
+     * Move a chapter (with all its scenes) next to another chapter: before
+     * `targetChapter`, or after it when `placeAfter` is true. Chapters are
+     * renumbered to match the new order. Labels, descriptions and word
+     * goals move with their chapter; scene order within each chapter is
+     * kept. If the target chapter belongs to a different act, the moved
+     * chapter's scenes join that act.
+     *
+     * This renumbers the `chapter` field of scenes in the affected range.
+     * Returns false when nothing moved.
+     */
+    async moveChapter(fromChapter: number, targetChapter: number, placeAfter = false): Promise<boolean> {
+        const project = this._activeProject;
+        if (!project || fromChapter === targetChapter) return false;
+
+        const slots = this.getChapterSlots();
+        if (!slots.includes(fromChapter) || !slots.includes(targetChapter)) return false;
+
+        const newOrder = slots.filter(ch => ch !== fromChapter);
+        newOrder.splice(newOrder.indexOf(targetChapter) + (placeAfter ? 1 : 0), 0, fromChapter);
+        // old chapter number → new chapter number (only those that change)
+        const renumber = new Map<number, number>();
+        newOrder.forEach((oldCh, i) => {
+            if (oldCh !== slots[i]) renumber.set(oldCh, slots[i]);
+        });
+        if (renumber.size === 0) return false;
+
+        const fromAct = this.inferActForChapter(fromChapter);
+        const toAct = this.inferActForChapter(targetChapter);
+        const changeAct = toAct !== undefined && String(toAct) !== String(fromAct ?? '');
+
+        // Snapshot before writing so renumbering can't read its own output.
+        const updates: Array<{ filePath: string; changes: Partial<Scene> }> = [];
+        for (const scene of this.scenes.values()) {
+            if (scene.corkboardNote || scene.chapter === undefined || scene.chapter === '') continue;
+            const oldCh = Number(scene.chapter);
+            const newCh = renumber.get(oldCh);
+            const changes: Partial<Scene> = {};
+            if (newCh !== undefined) changes.chapter = newCh;
+            if (oldCh === fromChapter && changeAct) changes.act = toAct;
+            if (Object.keys(changes).length > 0) updates.push({ filePath: scene.filePath, changes });
+        }
+        for (const { filePath, changes } of updates) {
+            await this.updateScene(filePath, changes);
+        }
+
+        // Chapter metadata keyed by number follows its chapter.
+        const remap = <T>(record: Record<number, T> | undefined): Record<number, T> => {
+            const out: Record<number, T> = {};
+            for (const [key, value] of Object.entries(record ?? {})) {
+                const ch = Number(key);
+                out[renumber.get(ch) ?? ch] = value;
+            }
+            return out;
+        };
+        project.chapterLabels = remap(project.chapterLabels);
+        project.chapterDescriptions = remap(project.chapterDescriptions);
+        project.chapterWordGoals = remap(project.chapterWordGoals);
+        project.definedChapters = Array.from(new Set(
+            (project.definedChapters ?? []).map(ch => renumber.get(ch) ?? ch),
+        )).sort((a, b) => a - b);
+        await this.saveProjectFrontmatter(project);
+
+        // Scenes keep their relative order; bring `sequence` in line with
+        // the new chapter order (manifest mode: one file).
+        await this.globalResequence();
+        return true;
+    }
+
     // ────────────────────────────────────
     //  Act labels (beat names)
     // ────────────────────────────────────
