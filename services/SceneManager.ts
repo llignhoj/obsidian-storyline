@@ -1023,12 +1023,13 @@ export class SceneManager implements ISceneStore {
      * A chapter can theoretically occur in more than one act, so only return
      * an act when the existing project data gives us one unambiguous answer.
      */
-    inferActForChapter(chapter: number | string | undefined): number | string | undefined {
+    inferActForChapter(chapter: number | string | undefined, excludeFilePath?: string): number | string | undefined {
         if (chapter === undefined || chapter === null || String(chapter).trim() === '') return undefined;
 
         const acts = new Map<string, number | string>();
         for (const scene of this.getAllScenes()) {
             if (scene.corkboardNote || scene.act === undefined || scene.act === null) continue;
+            if (excludeFilePath && scene.filePath === excludeFilePath) continue;
             if (String(scene.chapter) !== String(chapter)) continue;
             acts.set(String(scene.act), scene.act);
         }

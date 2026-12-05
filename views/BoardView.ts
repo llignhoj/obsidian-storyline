@@ -2226,6 +2226,14 @@ export class BoardView extends ItemView {
                 break;
         }
 
+        // A scene dropped into a chapter column also joins that chapter's
+        // act. Scenes sort by act first, so without this a scene from
+        // another act shows under the chapter but keeps its old position
+        // in the reading order.
+        if (this.groupBy === 'chapter' && updates.chapter !== undefined) {
+            const chapterAct = this.sceneManager.inferActForChapter(updates.chapter, draggedPath);
+            if (chapterAct !== undefined) updates.act = chapterAct;
+        }
 
         // Build the visual order (same multi-key sort the display uses)
         const ordered = [...columnScenes].sort((a, b) => {
@@ -2311,6 +2319,14 @@ export class BoardView extends ItemView {
             }
         }
 
+        // A scene dropped into a chapter column also joins that chapter's
+        // act. Scenes sort by act first, so without this a scene from
+        // another act shows under the chapter but keeps its old position
+        // in the reading order.
+        if (this.groupBy === 'chapter' && updates.chapter !== undefined) {
+            const chapterAct = this.sceneManager.inferActForChapter(updates.chapter, filePath);
+            if (chapterAct !== undefined) updates.act = chapterAct;
+        }
 
         // Build visual order and append dragged scene at the end
         const ordered = [...columnScenes].sort((a, b) => {
