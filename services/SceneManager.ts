@@ -1120,7 +1120,10 @@ export class SceneManager implements ISceneStore {
         const safeTitle = (sceneData.title || 'Untitled')
             .replace(/[\\/:*?"<>|]/g, '-')
             .substring(0, 60);
-        const baseName = `${actStr}-${seqStr} ${safeTitle}`;
+        // Manifest mode: no act/sequence prefix in the file name.
+        const baseName = (!isNote && this.useOrderManifest)
+            ? SceneManager.stripOrderPrefix(safeTitle.trim())
+            : `${actStr}-${seqStr} ${safeTitle}`;
         // Issue #81: when auto-generate sequence is off (or the caller didn't
         // provide one), multiple new notes/scenes can collide on the same
         // "00-00 Untitled.md" filename. Append a numeric suffix to ensure
@@ -1326,6 +1329,15 @@ export class SceneManager implements ISceneStore {
         return newPath;
     }
 
+    /** Remove any leading "01-05 " style act/sequence prefixes from a name. */
+    private static stripOrderPrefix(name: string): string {
+        let out = name;
+        while (/^[^\s/-]+-\d+(?:\.\d+)?\s+/.test(out)) {
+            out = out.replace(/^[^\s/-]+-\d+(?:\.\d+)?\s+/, '');
+        }
+        return out.trim() || name;
+    }
+
     private getSceneSafeTitle(title: string | undefined): string {
         return (title || 'Untitled')
             .replace(/[\\/:*?"<>|]/g, '-')
@@ -1335,6 +1347,11 @@ export class SceneManager implements ISceneStore {
 
     private getSceneFileNameForMetadata(scene: Scene, currentFile: TFile): string {
         let safeTitle = this.getSceneSafeTitle(scene.title);
+        // Manifest mode: order lives in System/scene-order.json, so file
+        // names carry no act/sequence prefix — just the title.
+        if (this.useOrderManifest && !scene.corkboardNote) {
+            return `${SceneManager.stripOrderPrefix(safeTitle)}.md`;
+        }
         const hasPrefix = /^([^\s/-]+)-(\d+(?:\.\d+)?)\s/.test(currentFile.name);
         if (hasPrefix || scene.sequence !== undefined || scene.act !== undefined) {
             while (/^[^\s/-]+-\d+(?:\.\d+)?\s+/.test(safeTitle)) {
