@@ -95,3 +95,55 @@ export function removeReviewAnchor(text: string, id: string): string {
         tagId === id ? '' : tag
     ));
 }
+
+export interface LocatedPassage {
+    /** Start of the passage text (after the start anchor, if any). */
+    from: number;
+    /** End of the passage text (before the end anchor, if any). */
+    to: number;
+    /** How it was found: by its anchors, or by searching for the quote. */
+    via: 'anchor' | 'quote';
+}
+
+/**
+ * Find a review passage in `text`: by its anchor pair first, then by
+ * searching for the quote, preferring the occurrence whose surroundings
+ * match the stored prefix/suffix. Returns undefined if it can't be found
+ * (the issue is stale).
+ */
+export function locateReviewPassage(
+    text: string,
+    target: { anchor?: string; quote?: string; prefix?: string; suffix?: string },
+): LocatedPassage | undefined {
+    if (target.anchor) {
+        const range = findReviewAnchorRange(text, target.anchor);
+        if (range) return { from: range.openTo, to: range.closeFrom, via: 'anchor' };
+    }
+    const quote = target.quote;
+    if (!quote) return undefined;
+    // Search the text with anchors removed, then map back to real offsets.
+    const tags = scanReviewAnchorTags(text);
+    const plain = stripReviewAnchors(text);
+    // A start offset skips past a tag sitting exactly there; an end offset stops before it.
+    const toReal = (plainOffset: number, isEnd: boolean): number => {
+        let real = plainOffset;
+        for (const tag of tags) {
+            if (isEnd ? tag.from < real : tag.from <= real) real += tag.to - tag.from;
+            else break;
+        }
+        return real;
+    };
+    const hits: number[] = [];
+    for (let i = plain.indexOf(quote); i >= 0; i = plain.indexOf(quote, i + 1)) hits.push(i);
+    if (hits.length === 0) return undefined;
+    const score = (i: number): number => {
+        let s = 0;
+        const pre = (target.prefix ?? '').slice(-20);
+        const suf = (target.suffix ?? '').slice(0, 20);
+        if (pre && plain.slice(Math.max(0, i - pre.length), i) === pre) s += 1;
+        if (suf && plain.slice(i + quote.length, i + quote.length + suf.length) === suf) s += 1;
+        return s;
+    };
+    const best = hits.reduce((a, b) => (score(b) > score(a) ? b : a), hits[0]);
+    return { from: toReal(best, false), to: toReal(best + quote.length, true), via: 'quote' };
+}

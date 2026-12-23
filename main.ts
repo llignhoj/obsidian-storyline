@@ -26,6 +26,7 @@ import {
     NOTES_VIEW_TYPE,
     SYNOPSIS_VIEW_TYPE,
     DETAILS_VIEW_TYPE,
+    REVIEW_VIEW_TYPE,
 } from './constants';
 import { PlotgridView } from './views/PlotgridView';
 import type { PlotGridData } from './models/PlotGridData';
@@ -57,6 +58,9 @@ import { CodexExportModal } from './components/CodexExportModal';
 import { CommentComposerModal, createScribeCommentMarkup, findCommentSourceOffset } from './components/CommentsPanel';
 import { createCommentEditorExtension } from './services/CommentEditorExtension';
 import { createReviewAnchorExtension } from './services/ReviewAnchorExtension';
+import { ReviewManager, REVIEWS_CHANGED_EVENT } from './services/ReviewManager';
+import { ReviewView } from './views/ReviewView';
+import { locateReviewPassage } from './utils/reviewAnchors';
 import { WritingTracker } from './services/WritingTracker';
 import { SnapshotManager } from './services/SnapshotManager';
 import { ViewSnapshotService } from './services/ViewSnapshotService';
@@ -105,6 +109,7 @@ export default class SceneCardsPlugin extends Plugin {
     fieldTemplates!: FieldTemplateService;
     seriesManager!: SeriesManager;
     researchManager!: ResearchManager;
+    reviewManager!: ReviewManager;
     /** The leaf currently hosting a StoryLine view */
     storyLeaf: WorkspaceLeaf | null = null;
     /** Removes native browser tooltips (`title`) inside StoryLine UI */
@@ -233,6 +238,7 @@ export default class SceneCardsPlugin extends Plugin {
         this.linkScanner.setSceneProvider(() => this.sceneManager.getAllScenes());
         this.cascadeRename = new CascadeRenameService(this.app, this.sceneManager, this.characterManager, this.locationManager);
         this.fieldTemplates = new FieldTemplateService(this.app, () => this.getProjectSystemFolder());
+        this.reviewManager = new ReviewManager(this.app, () => this.getProjectSystemFolder());
         // Issue #71 — expose templates to parsers for top-level YAML mirroring
         setActiveTemplatesProvider(() => this.fieldTemplates.getAll());
         setTopLevelMirrorEnabled(this.settings.universalFieldsMirrorTopLevel !== false);
@@ -326,6 +332,9 @@ export default class SceneCardsPlugin extends Plugin {
         );
         this.registerView(MANUSCRIPT_VIEW_TYPE, (leaf) =>
             new ManuscriptView(leaf, this, this.sceneManager)
+        );
+        this.registerView(REVIEW_VIEW_TYPE, (leaf) =>
+            new ReviewView(leaf, this, this.sceneManager)
         );
         this.registerView(RESEARCH_VIEW_TYPE, (leaf) =>
             new ResearchView(leaf, this, this.researchManager)
@@ -681,6 +690,12 @@ export default class SceneCardsPlugin extends Plugin {
         });
 
         this.addCommand({
+            id: 'open-reviews',
+            name: 'Open reviews sidebar',
+            callback: () => this.openReviewView(),
+        });
+
+        this.addCommand({
             id: 'open-scene-notes-file',
             name: 'Open scene notes as file',
             checkCallback: (checking: boolean) => {
@@ -862,6 +877,17 @@ export default class SceneCardsPlugin extends Plugin {
             modifiedPaths.clear();
             void this.refreshOpenViews(false, paths);
         }, 500);
+
+        // StoryLineReview: reload review passes when their files change outside StoryLine.
+        const onReviewFileChange = (path: string): void => {
+            if (!this.reviewManager?.isReviewFile(path)) return;
+            if (this.reviewManager.consumeOwnWrite(path)) return;
+            void this.reviewManager.load(true).then(() => this.app.workspace.trigger(REVIEWS_CHANGED_EVENT));
+        };
+        this.registerEvent(this.app.vault.on('create', (file) => onReviewFileChange(file.path)));
+        this.registerEvent(this.app.vault.on('modify', (file) => onReviewFileChange(file.path)));
+        this.registerEvent(this.app.vault.on('delete', (file) => onReviewFileChange(file.path)));
+        this.registerEvent(this.app.vault.on('rename', (file, oldPath) => { onReviewFileChange(file.path); onReviewFileChange(oldPath); }));
 
         this.registerEvent(
             this.app.vault.on('create', (file) => {
@@ -2491,6 +2517,60 @@ export default class SceneCardsPlugin extends Plugin {
         if (leaf?.view instanceof SceneInspectorView) {
             leaf.view.selectComment(filePath, commentId);
         }
+    }
+
+    /** StoryLineReview: open (or reveal) the Reviews sidebar. */
+    async openReviewView(): Promise<void> {
+        const { workspace } = this.app;
+        const existing = workspace.getLeavesOfType(REVIEW_VIEW_TYPE);
+        if (existing.length > 0) {
+            workspace.revealLeaf(existing[0]);
+            return;
+        }
+        const leaf = workspace.getRightLeaf(false);
+        if (leaf) {
+            await leaf.setViewState({ type: REVIEW_VIEW_TYPE, active: true });
+            workspace.revealLeaf(leaf);
+        }
+    }
+
+    /**
+     * StoryLineReview: jump to a review passage and select it. Uses an open
+     * Manuscript view if the scene is in it, otherwise the scene's own editor.
+     * With no anchor or quote (scene-level issue), just opens the scene.
+     */
+    async openReviewPassage(
+        filePath: string,
+        target: { anchor?: string; quote?: string; prefix?: string; suffix?: string },
+    ): Promise<void> {
+        const file = this.app.vault.getAbstractFileByPath(filePath);
+        if (!(file instanceof TFile)) return;
+
+        for (const leaf of this.app.workspace.getLeavesOfType(MANUSCRIPT_VIEW_TYPE)) {
+            if (!(leaf.view instanceof ManuscriptView)) continue;
+            if (await leaf.view.scrollToReviewPassage(filePath, target)) {
+                this.app.workspace.revealLeaf(leaf);
+                return;
+            }
+        }
+
+        let leaf = this.app.workspace.getLeavesOfType('markdown').find((candidate) =>
+            candidate.view instanceof MarkdownView && candidate.view.file?.path === filePath
+        );
+        if (!leaf) {
+            leaf = this.app.workspace.getLeaf('tab');
+            await leaf.openFile(file, { state: { mode: 'source', source: false } });
+        }
+        if (!(leaf.view instanceof MarkdownView)) return;
+        this.app.workspace.setActiveLeaf(leaf, { focus: true });
+        const editor = leaf.view.editor;
+        const found = locateReviewPassage(editor.getValue(), target);
+        if (!found) return;
+        const from = editor.offsetToPos(found.from);
+        const to = editor.offsetToPos(found.to);
+        editor.setSelection(from, to);
+        editor.scrollIntoView({ from, to }, true);
+        editor.focus();
     }
 
     /**

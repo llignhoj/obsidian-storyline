@@ -15,6 +15,7 @@ import { MANUSCRIPT_VIEW_TYPE } from '../constants';
 import { openStructureLabelModal } from '../components/StructureLabelModal';
 import { getChapterDisplayLabel } from '../utils/actChapter';
 import { findCommentSourceOffset } from '../components/CommentsPanel';
+import { locateReviewPassage } from '../utils/reviewAnchors';
 
 /**
  * Discussion #183 — module-level cursor/scroll snapshot.
@@ -1471,6 +1472,29 @@ export class ManuscriptView extends ItemView {
         const position = editor.offsetToPos(offset);
         editor.setCursor(position);
         editor.scrollIntoView({ from: position, to: position }, true);
+        editor.focus();
+        return true;
+    }
+
+    /** StoryLineReview: scroll to a review passage (by anchor, then quote) and select it. */
+    async scrollToReviewPassage(
+        filePath: string,
+        target: { anchor?: string; quote?: string; prefix?: string; suffix?: string },
+    ): Promise<boolean> {
+        const block = this.scrollArea?.querySelector(`[data-scene-path="${CSS.escape(filePath)}"]`);
+        if (!block) return false;
+        await this.scrollToScene(filePath);
+        if (!target.anchor && !target.quote) return true;
+
+        const leaf = this.embeddedLeaves.get(filePath);
+        const editor = (leaf?.view as unknown as { editor?: Editor } | undefined)?.editor;
+        if (!editor) return false;
+        const found = locateReviewPassage(editor.getValue(), target);
+        if (!found) return false;
+        const from = editor.offsetToPos(found.from);
+        const to = editor.offsetToPos(found.to);
+        editor.setSelection(from, to);
+        editor.scrollIntoView({ from, to }, true);
         editor.focus();
         return true;
     }
