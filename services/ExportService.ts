@@ -12,6 +12,7 @@ import { getRoleDisplay, relationDisplayLabel } from '../models/Character';
 import { StoryLocation } from '../models/Location';
 import { normalizeIndentWidth } from '../utils/manualIndent';
 import { stripReviewAnchors } from '../utils/reviewAnchors';
+import { stripScribeComments } from '../components/CommentsPanel';
 import { renderManualIndentPreview } from './ManualIndentExtension';
 
 export type ExportFormat = 'md' | 'json' | 'html' | 'csv' | 'docx' | 'pdf';
@@ -179,13 +180,15 @@ export class ExportService {
             if (chCmp !== 0) return chCmp;
             return (a.sequence ?? 9999) - (b.sequence ?? 9999);
         });
-        // StoryLineReview: invisible review anchors never reach an export.
-        // Copies, so the cached scenes (and the files) keep their anchors.
-        return scenes.map(scene => (
-            scene.body && scene.body.includes('data-sl-anchor')
-                ? { ...scene, body: stripReviewAnchors(scene.body) }
-                : scene
-        ));
+        // Review anchors and inline comments never reach an export.
+        // Copies, so the cached scenes (and the files) keep their markup.
+        return scenes.map(scene => {
+            if (!scene.body) return scene;
+            let body = scene.body;
+            if (body.includes('data-sl-anchor')) body = stripReviewAnchors(body);
+            if (body.includes('sl-comment')) body = stripScribeComments(body);
+            return body === scene.body ? scene : { ...scene, body };
+        });
     }
 
     private getExportLabel(scope: ExportScope): string {

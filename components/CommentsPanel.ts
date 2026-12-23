@@ -410,6 +410,32 @@ function readScribeComments(markdown: string): ScribeComment[] {
     return Array.from(comments.values());
 }
 
+/**
+ * Remove comment markup, for exports: range comments are unwrapped (their
+ * text is kept), point markers are removed. Comments inside code are left alone.
+ */
+export function stripScribeComments(markdown: string): string {
+    if (!markdown.includes('sl-comment')) return markdown;
+    const cuts: Array<[number, number]> = [];
+    for (const f of scanCommentFragments(markdown)) {
+        if (f.kind === 'range') {
+            cuts.push([f.openStart, f.openEnd], [f.closeStart, f.closeEnd]);
+        } else {
+            cuts.push([f.openStart, f.closeEnd]);
+        }
+    }
+    if (cuts.length === 0) return markdown;
+    cuts.sort((a, b) => a[0] - b[0]);
+    let out = '';
+    let pos = 0;
+    for (const [start, end] of cuts) {
+        if (end <= pos) continue;
+        out += markdown.slice(pos, Math.max(pos, start));
+        pos = Math.max(pos, end);
+    }
+    return out + markdown.slice(pos);
+}
+
 export function scanCommentFragments(markdown: string): CommentFragment[] {
     const codeRanges = findCodeRanges(markdown);
     const fragments: CommentFragment[] = [];
