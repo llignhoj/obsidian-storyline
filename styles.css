@@ -14422,3 +14422,36 @@ body.sl-focus-active-global.sl-focus-dim-text .markdown-source-view.mod-cm6 .cm-
 .sl-review-actions { display: flex; flex-wrap: wrap; gap: var(--size-2-2); }
 .sl-review-actions button { font-size: var(--font-ui-smaller); padding: var(--size-2-1) var(--size-4-2); height: auto; }
 .sl-review-actions button.is-active { background: var(--interactive-accent); color: var(--text-on-accent); }
+
+/* StoryLineReview — pending requests and the New review dialog */
+.sl-review-requests { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.sl-review-request {
+    border: 1px dashed var(--background-modifier-border);
+    border-radius: var(--radius-m);
+    padding: 6px 8px;
+    font-size: var(--font-ui-small);
+}
+.sl-review-badge-waiting { background: var(--background-modifier-hover); color: var(--text-accent); }
+.sl-review-request .sl-review-actions { margin-top: 4px; }
+.sl-review-request-summary { margin: 0 0 8px; font-size: var(--font-ui-small); color: var(--text-muted); }
+.sl-review-request-warning { margin: 6px 0; font-size: var(--font-ui-small); color: var(--text-warning); }
+.sl-review-request-modal .sl-review-hint { font-size: var(--font-ui-smaller); color: var(--text-faint); }
+
+/* StoryLineReview — open review items on scene cards */
+.scene-card-review-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 6px;
+    margin-top: 4px;
+    margin-left: 4px;
+    border-radius: 10px;
+    font-size: 0.72em;
+    color: var(--text-muted);
+    background: var(--background-modifier-hover);
+    border: 1px solid var(--background-modifier-border);
+    cursor: pointer;
+}
+.scene-card-review-badge.has-issues { color: var(--text-warning); border-color: var(--text-warning); }
+.scene-card-review-badge:hover { background: var(--background-modifier-active-hover); }
+.scene-card-review-badge svg { width: 11px; height: 11px; }

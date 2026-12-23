@@ -1,15 +1,15 @@
 /* eslint-disable @typescript-eslint/no-floating-promises, @typescript-eslint/no-misused-promises -- floating promises are intentional in DOM/event handlers */
-import { EventRef, ItemView, MarkdownView, TFile, WorkspaceLeaf, setIcon } from 'obsidian';
+import { EventRef, ItemView, MarkdownView, Notice, TFile, WorkspaceLeaf, setIcon } from 'obsidian';
+import { copyText } from '../components/ReviewRequestModal';
 import type SceneCardsPlugin from '../main';
 import type { Scene } from '../models/Scene';
 import { SceneManager } from '../services/SceneManager';
 import { ManuscriptView } from './ManuscriptView';
 import { MANUSCRIPT_VIEW_TYPE, REVIEW_VIEW_TYPE } from '../constants';
-import { compareActChapter, getActDisplayLabel, getChapterDisplayLabel } from '../utils/actChapter';
+import { ReviewScope, scenesInScope } from '../utils/reviewScope';
 import { REVIEWS_CHANGED_EVENT, ReviewEntry } from '../services/ReviewManager';
 import { ReviewStatus, passLensLabel } from '../models/Review';
 
-type ReviewScope = 'scene' | 'chapter' | 'novel';
 type StatusFilter = 'open' | 'all' | 'closed';
 
 const KIND_ORDER = { issue: 0, fix: 1, keep: 2 } as const;
@@ -68,6 +68,11 @@ export class ReviewView extends ItemView {
         const header = root.createDiv('sl-review-header');
         const titleRow = header.createDiv('sl-review-title-row');
         titleRow.createDiv({ cls: 'sl-review-title', text: 'Reviews' });
+        const newBtn = titleRow.createEl('button', {
+            cls: 'clickable-icon', attr: { 'aria-label': 'New review…', title: 'New review…' },
+        });
+        setIcon(newBtn, 'plus');
+        newBtn.addEventListener('click', () => this.plugin.openReviewRequest(this.reviewScope, this.currentScenePath ?? undefined));
         const refreshBtn = titleRow.createEl('button', {
             cls: 'clickable-icon', attr: { 'aria-label': 'Reload review files', title: 'Reload review files' },
         });
@@ -145,18 +150,8 @@ export class ReviewView extends ItemView {
     }
 
     private resolveCurrentScene(): void {
-        const active = this.app.workspace.getActiveFile();
-        if (active && this.sceneManager.getScene(active.path)) {
-            this.currentScenePath = active.path;
-            return;
-        }
-        for (const leaf of this.app.workspace.getLeavesOfType(MANUSCRIPT_VIEW_TYPE)) {
-            const view = leaf.view;
-            if (view instanceof ManuscriptView && view.focusedScenePath && this.sceneManager.getScene(view.focusedScenePath)) {
-                this.currentScenePath = view.focusedScenePath;
-                return;
-            }
-        }
+        const path = this.plugin.findCurrentScenePath();
+        if (path) this.currentScenePath = path;
     }
 
     // ── Rendering ─────────────────────────────────────────
@@ -175,32 +170,42 @@ export class ReviewView extends ItemView {
         }, delay);
     }
 
-    private orderedScenes(): Scene[] {
-        return [...this.sceneManager.getAllScenes()].sort((a, b) => {
-            const act = compareActChapter(a.act, b.act);
-            if (act !== 0) return act;
-            const ch = compareActChapter(a.chapter, b.chapter);
-            if (ch !== 0) return ch;
-            return (a.sequence ?? 9999) - (b.sequence ?? 9999);
-        });
+    private currentScope(): { scenes: Scene[]; label: string } {
+        // Scenes may not have been loaded when the view opened (e.g. after a reload).
+        if (!this.currentScenePath || !this.sceneManager.getScene(this.currentScenePath)) this.resolveCurrentScene();
+        const current = this.currentScenePath ? this.sceneManager.getScene(this.currentScenePath) : undefined;
+        return scenesInScope(this.sceneManager, this.reviewScope, current);
     }
 
-    private scenesInScope(all: Scene[]): { scenes: Scene[]; label: string } {
-        if (this.reviewScope === 'novel') {
-            return { scenes: all, label: this.sceneManager.activeProject?.title ?? 'Whole novel' };
+    /** Pending requests that touch the scenes in scope (all of them in novel scope). */
+    private renderRequests(body: HTMLElement, ids: Set<string>): void {
+        const manager = this.plugin.reviewManager;
+        const pending = manager.getPendingRequests().filter(r => (
+            this.reviewScope === 'novel' || (r.scope?.sceneIds ?? []).some(id => ids.has(id))
+        ));
+        if (pending.length === 0) return;
+        const list = body.createDiv('sl-review-requests');
+        for (const req of pending) {
+            const row = list.createDiv('sl-review-request');
+            const head = row.createDiv('sl-review-request-head');
+            head.createSpan({ cls: 'sl-review-badge sl-review-badge-waiting', text: 'waiting' });
+            head.createSpan({ cls: 'sl-review-pass-lenses', text: ` ${passLensLabel({ id: req.id, issues: [], lenses: req.lenses })}` });
+            const scopeText = [req.scope?.type, req.scope?.label].filter(Boolean).join(': ');
+            row.createDiv({ cls: 'sl-review-pass-meta', text: `${scopeText}${req.created ? ' · ' + req.created.replace('T', ' ').slice(0, 16) : ''}` });
+            const actions = row.createDiv('sl-review-actions');
+            const copy = actions.createEl('button', { text: 'Copy command' });
+            copy.setAttr('title', 'Paste into Claude to run this review');
+            copy.addEventListener('click', async () => {
+                await copyText(manager.requestCommand(req.filePath ?? ''));
+                new Notice('Command copied: paste it into Claude.');
+            });
+            const cancel = actions.createEl('button', { text: 'Cancel' });
+            cancel.addEventListener('click', async () => {
+                cancel.disabled = true;
+                await manager.cancelRequest(req);
+                this.scheduleRender(0);
+            });
         }
-        const current = this.currentScenePath ? this.sceneManager.getScene(this.currentScenePath) : undefined;
-        if (!current) return { scenes: [], label: 'Open a scene to see its reviews.' };
-        if (this.reviewScope === 'scene') return { scenes: [current], label: current.title || 'Untitled scene' };
-        // Chapter: same act and chapter; scenes without a chapter fall back to their act.
-        const sameAct = (s: Scene) => String(s.act ?? '') === String(current.act ?? '');
-        const scenes = current.chapter !== undefined && current.chapter !== ''
-            ? all.filter(s => sameAct(s) && String(s.chapter ?? '') === String(current.chapter))
-            : all.filter(s => sameAct(s));
-        const label = current.chapter !== undefined && current.chapter !== ''
-            ? `${getActDisplayLabel(current.act)} · ${getChapterDisplayLabel(current.chapter)} · ${scenes.length} scene${scenes.length === 1 ? '' : 's'}`
-            : `${getActDisplayLabel(current.act)} · ${scenes.length} scene${scenes.length === 1 ? '' : 's'}`;
-        return { scenes, label };
     }
 
     private async render(): Promise<void> {
@@ -211,8 +216,7 @@ export class ReviewView extends ItemView {
         await manager.load();
         if (token !== this.renderToken) return;
 
-        const all = this.orderedScenes();
-        const { scenes, label } = this.scenesInScope(all);
+        const { scenes, label } = this.currentScope();
         this.contextEl?.setText(label);
 
         const ids = new Set(scenes.map(s => s.id).filter((id): id is string => !!id));
@@ -232,8 +236,9 @@ export class ReviewView extends ItemView {
         if (token !== this.renderToken) return;
 
         body.empty();
+        this.renderRequests(body, ids);
         if (manager.getPasses().length === 0) {
-            this.renderEmpty(body, 'No review files yet.', `Review passes are read from ${manager.getReviewsFolder()}.`);
+            this.renderEmpty(body, 'No review files yet.', 'Use + to request a review.');
             return;
         }
         if (scenes.length === 0) {

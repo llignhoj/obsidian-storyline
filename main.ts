@@ -59,6 +59,8 @@ import { CommentComposerModal, createScribeCommentMarkup, findCommentSourceOffse
 import { createCommentEditorExtension } from './services/CommentEditorExtension';
 import { createReviewAnchorExtension } from './services/ReviewAnchorExtension';
 import { ReviewManager, REVIEWS_CHANGED_EVENT } from './services/ReviewManager';
+import { ReviewRequestModal } from './components/ReviewRequestModal';
+import type { ReviewScope } from './utils/reviewScope';
 import { ReviewView } from './views/ReviewView';
 import { locateReviewPassage } from './utils/reviewAnchors';
 import { WritingTracker } from './services/WritingTracker';
@@ -693,6 +695,12 @@ export default class SceneCardsPlugin extends Plugin {
             id: 'open-reviews',
             name: 'Open reviews sidebar',
             callback: () => this.openReviewView(),
+        });
+
+        this.addCommand({
+            id: 'request-review',
+            name: 'Request review…',
+            callback: () => this.openReviewRequest(),
         });
 
         this.addCommand({
@@ -2520,6 +2528,39 @@ export default class SceneCardsPlugin extends Plugin {
     }
 
     /** StoryLineReview: open (or reveal) the Reviews sidebar. */
+    /**
+     * The scene the writer is working on: the active file, else the most
+     * recent editor leaf, else the scene focused in the manuscript view.
+     */
+    findCurrentScenePath(): string | null {
+        const isScene = (p?: string | null): p is string => !!p && !!this.sceneManager.getScene(p);
+        const active = this.app.workspace.getActiveFile()?.path;
+        if (isScene(active)) return active;
+        const recent = this.app.workspace.getMostRecentLeaf();
+        const recentPath = recent?.view instanceof MarkdownView ? recent.view.file?.path : undefined;
+        if (isScene(recentPath)) return recentPath;
+        for (const leaf of this.app.workspace.getLeavesOfType(MANUSCRIPT_VIEW_TYPE)) {
+            const view = leaf.view;
+            if (view instanceof ManuscriptView && isScene(view.focusedScenePath)) return view.focusedScenePath;
+        }
+        for (const leaf of this.app.workspace.getLeavesOfType('markdown')) {
+            const p = leaf.view instanceof MarkdownView ? leaf.view.file?.path : undefined;
+            if (isScene(p)) return p;
+        }
+        return null;
+    }
+
+    /** Open the "New review" dialog for the given (or active) scene. */
+    openReviewRequest(scope?: ReviewScope, scenePath?: string): void {
+        if (!this.sceneManager.activeProject) {
+            new Notice('Open a StoryLine project first.');
+            return;
+        }
+        const path = scenePath && this.sceneManager.getScene(scenePath) ? scenePath : this.findCurrentScenePath();
+        const current = path ? this.sceneManager.getScene(path) : undefined;
+        new ReviewRequestModal(this.app, this.reviewManager, this.sceneManager, this.getProjectBaseFolder(), current, scope).open();
+    }
+
     async openReviewView(): Promise<void> {
         const { workspace } = this.app;
         const existing = workspace.getLeavesOfType(REVIEW_VIEW_TYPE);

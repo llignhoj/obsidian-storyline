@@ -82,3 +82,37 @@ export function passLensLabel(pass: ReviewPass): string {
 export function isOpenStatus(status: ReviewStatus): boolean {
     return status !== 'closed';
 }
+
+// ── Review requests ────────────────────────────────────
+
+export type LensType = 'review' | 'genre' | 'style';
+
+export const LENS_TYPES: LensType[] = ['review', 'genre', 'style'];
+
+/** A note tagged `storyline/lens`. */
+export interface LensInfo {
+    path: string;
+    name: string;
+    type: LensType | null;
+    description?: string;
+}
+
+/**
+ * A review the writer asked for in StoryLine but that hasn't been run yet.
+ * Stored in `<project>/System/reviews/requests/<id>.json`. The
+ * `storyline-review` skill reads it, writes the pass, and marks it done.
+ */
+export interface ReviewRequest {
+    schemaVersion: number;
+    id: string;
+    created: string;
+    status: 'pending' | 'done';
+    /** Project folder, vault-relative. */
+    project: string;
+    scope: { type: 'scene' | 'chapter' | 'novel'; label: string; sceneIds: string[]; paths: string[] };
+    lenses: ReviewLenses;
+    completed?: string;
+    passFile?: string;
+    /** Runtime only. */
+    filePath?: string;
+}

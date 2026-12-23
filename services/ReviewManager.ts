@@ -1,5 +1,6 @@
-import { App, TFile, normalizePath } from 'obsidian';
-import type { ReviewIssue, ReviewPass, ReviewStatus } from '../models/Review';
+import { App, TFile, getAllTags, normalizePath } from 'obsidian';
+import { LENS_TYPES } from '../models/Review';
+import type { LensInfo, LensType, ReviewIssue, ReviewPass, ReviewRequest, ReviewStatus } from '../models/Review';
 import { locateReviewPassage, removeReviewAnchor } from '../utils/reviewAnchors';
 
 export const REVIEWS_CHANGED_EVENT = 'storyline:reviews-changed';
@@ -19,6 +20,7 @@ export interface ReviewEntry {
  */
 export class ReviewManager {
     private passes: ReviewPass[] = [];
+    private requests: ReviewRequest[] = [];
     private loadedFolder: string | null = null;
     private loading: Promise<void> | null = null;
     /** Paths we just wrote, so our own modify events don't trigger a reload loop. */
@@ -26,13 +28,32 @@ export class ReviewManager {
 
     constructor(private app: App, private getSystemFolder: () => string) {}
 
+    /**
+     * Load in the background if the active project's passes aren't loaded yet
+     * (e.g. a view rendered before the project was set, or the project changed),
+     * then announce the change so views redraw.
+     */
+    private ensureLoadedSoon(): void {
+        if (this.isLoaded() || this.loading) return;
+        void this.load().then(() => this.app.workspace.trigger(REVIEWS_CHANGED_EVENT));
+    }
+
     getReviewsFolder(): string {
         return normalizePath(`${this.getSystemFolder()}/reviews`);
     }
 
+    getRequestsFolder(): string {
+        return normalizePath(`${this.getReviewsFolder()}/requests`);
+    }
+
+    /** Any JSON file under reviews/, including requests (used to trigger reloads). */
     isReviewFile(path: string): boolean {
         const folder = this.getReviewsFolder();
         return path.startsWith(folder + '/') && path.toLowerCase().endsWith('.json');
+    }
+
+    isRequestFile(path: string): boolean {
+        return path.startsWith(this.getRequestsFolder() + '/') && path.toLowerCase().endsWith('.json');
     }
 
     /** Load (or reload) every pass file for the active project. */
@@ -43,7 +64,20 @@ export class ReviewManager {
         this.loading = (async () => {
             const files = this.app.vault.getFiles().filter(f => this.isReviewFile(f.path));
             const passes: ReviewPass[] = [];
+            const requests: ReviewRequest[] = [];
             for (const file of files) {
+                if (this.isRequestFile(file.path)) {
+                    try {
+                        const req = JSON.parse(await this.app.vault.read(file)) as ReviewRequest;
+                        if (req && req.status === 'pending') {
+                            req.filePath = file.path;
+                            requests.push(req);
+                        }
+                    } catch (e) {
+                        console.warn(`StoryLine: could not read review request ${file.path}`, e);
+                    }
+                    continue;
+                }
                 try {
                     const data = JSON.parse(await this.app.vault.read(file)) as ReviewPass;
                     if (!data || !Array.isArray(data.issues)) continue;
@@ -57,7 +91,9 @@ export class ReviewManager {
                 }
             }
             passes.sort((a, b) => (b.created ?? '').localeCompare(a.created ?? ''));
+            requests.sort((a, b) => (b.created ?? '').localeCompare(a.created ?? ''));
             this.passes = passes;
+            this.requests = requests;
             this.loadedFolder = folder;
         })();
         try {
@@ -74,6 +110,91 @@ export class ReviewManager {
 
     getPasses(): ReviewPass[] {
         return this.passes;
+    }
+
+    /** Whether passes have been loaded for the active project. */
+    isLoaded(): boolean {
+        return this.loadedFolder === this.getReviewsFolder();
+    }
+
+    /**
+     * Open (not closed) issues and fixes for one scene, for badges. Keeps are
+     * not counted. Returns zeros until passes are loaded; callers refresh on
+     * REVIEWS_CHANGED_EVENT.
+     */
+    getOpenCounts(sceneId: string | undefined): { issues: number; fixes: number } {
+        const counts = { issues: 0, fixes: 0 };
+        this.ensureLoadedSoon();
+        if (!sceneId || !this.isLoaded()) return counts;
+        for (const pass of this.passes) {
+            for (const issue of pass.issues) {
+                if (issue.sceneId !== sceneId || issue.status === 'closed') continue;
+                if (issue.kind === 'issue') counts.issues++;
+                else if (issue.kind === 'fix') counts.fixes++;
+            }
+        }
+        return counts;
+    }
+
+    /** Requests not yet run by the review skill. */
+    getPendingRequests(): ReviewRequest[] {
+        return this.requests;
+    }
+
+    // ── Requests ──────────────────────────────────────────
+
+    /** Write a new pending request. Returns its vault path. */
+    async createRequest(req: Omit<ReviewRequest, 'schemaVersion' | 'id' | 'created' | 'status'>): Promise<string> {
+        const folder = this.getRequestsFolder();
+        await this.ensureFolder(folder);
+        const now = new Date();
+        const stamp = `${today(now).replace(/-/g, '')}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+        let id = `req-${stamp}`;
+        let k = 2;
+        while (this.app.vault.getAbstractFileByPath(`${folder}/${id}.json`)) id = `req-${stamp}-${k++}`;
+        const data: ReviewRequest = {
+            schemaVersion: 1,
+            id,
+            created: `${today(now)}T${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`,
+            status: 'pending',
+            ...req,
+        };
+        const path = `${folder}/${id}.json`;
+        await this.app.vault.create(path, JSON.stringify(data, null, 2) + '\n');
+        await this.load(true);
+        return path;
+    }
+
+    /** Cancel a pending request (moves the file to the trash). */
+    async cancelRequest(req: ReviewRequest): Promise<void> {
+        if (!req.filePath) return;
+        const file = this.app.vault.getAbstractFileByPath(req.filePath);
+        if (file instanceof TFile) await this.app.fileManager.trashFile(file);
+        await this.load(true);
+    }
+
+    /** The text to paste into Claude to run a request. */
+    requestCommand(path: string): string {
+        return `/storyline-review ${path}`;
+    }
+
+    // ── Lenses ────────────────────────────────────────────
+
+    /** Every note tagged `storyline/lens`, sorted by name. `lens-type` comes from frontmatter. */
+    findLenses(): LensInfo[] {
+        const lenses: LensInfo[] = [];
+        for (const file of this.app.vault.getMarkdownFiles()) {
+            if (/(^|\/)archive\//i.test(file.path)) continue;
+            const cache = this.app.metadataCache.getFileCache(file);
+            if (!cache) continue;
+            const tags = (getAllTags(cache) ?? []).map(t => t.replace(/^#/, '').toLowerCase());
+            if (!tags.includes('storyline/lens')) continue;
+            const fm = cache.frontmatter ?? {};
+            const raw = String(fm['lens-type'] ?? '').toLowerCase() as LensType;
+            const description = typeof fm.description === 'string' ? fm.description : undefined;
+            lenses.push({ path: file.path, name: file.basename, type: LENS_TYPES.includes(raw) ? raw : null, description });
+        }
+        return lenses.sort((a, b) => a.name.localeCompare(b.name));
     }
 
     /** Every issue whose scene ID is in `sceneIds`. */
@@ -132,6 +253,15 @@ export class ReviewManager {
         return !locateReviewPassage(sceneText, issue);
     }
 
+    private async ensureFolder(path: string): Promise<void> {
+        const parts = path.split('/');
+        let cur = '';
+        for (const part of parts) {
+            cur = cur ? `${cur}/${part}` : part;
+            if (!this.app.vault.getAbstractFileByPath(cur)) await this.app.vault.createFolder(cur);
+        }
+    }
+
     private async removeAnchors(scenePath: string, anchorId: string): Promise<void> {
         const file = this.app.vault.getAbstractFileByPath(scenePath);
         if (!(file instanceof TFile)) return;
@@ -148,7 +278,10 @@ export class ReviewManager {
     }
 }
 
-function today(): string {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function pad(n: number): string {
+    return String(n).padStart(2, '0');
+}
+
+function today(d = new Date()): string {
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }

@@ -15,6 +15,7 @@ import { enableDragToPan } from '../components/DragToPan';
 import { SplitSceneModal, MergeSceneModal } from '../components/SplitMergeModals';
 import { isMobile, applyMobileClass, enableTouchDrag } from '../components/MobileAdapter';
 import { BOARD_VIEW_TYPE } from '../constants';
+import { REVIEWS_CHANGED_EVENT } from '../services/ReviewManager';
 import { openManageSnapshotsModal } from '../components/ViewSnapshotModal';
 import { resolveStickyNoteColors, resolveStickyNoteFontColor } from '../settings';
 import { attachTooltip } from '../components/Tooltip';
@@ -114,6 +115,11 @@ export class BoardView extends ItemView {
 
         await this.sceneManager.initialize();
         this.renderView(container);
+
+        // StoryLineReview: re-render when review files change, so card badges stay current.
+        this.registerEvent((this.app.workspace as unknown as {
+            on: (name: string, cb: () => void) => import('obsidian').EventRef;
+        }).on(REVIEWS_CHANGED_EVENT, () => this.refresh()));
     }
 
     async onClose(): Promise<void> {

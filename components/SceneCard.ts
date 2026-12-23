@@ -207,6 +207,29 @@ export class SceneCardComponent {
             this.renderCustomFieldBadges(scene, card);
         }
 
+        // StoryLineReview: open issues and fixes on this scene
+        const reviewCounts = this.plugin.reviewManager?.getOpenCounts(scene.id);
+        if (reviewCounts && reviewCounts.issues + reviewCounts.fixes > 0) {
+            const { issues, fixes } = reviewCounts;
+            const badge = card.createDiv({ cls: 'scene-card-review-badge' });
+            if (issues > 0) badge.addClass('has-issues');
+            const icon = badge.createSpan();
+            obsidian.setIcon(icon, 'clipboard-check');
+            badge.createSpan({ text: [issues ? String(issues) : '', fixes ? `${fixes} fix${fixes > 1 ? 'es' : ''}` : ''].filter(Boolean).join(' · ') });
+            const parts = [
+                issues ? `${issues} open review issue${issues > 1 ? 's' : ''}` : '',
+                fixes ? `${fixes} open fix${fixes > 1 ? 'es' : ''}` : '',
+            ].filter(Boolean);
+            obsidian.setTooltip(badge, `${parts.join(', ')}. Click to open in Reviews.`);
+            badge.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                void this.plugin.openReviewView().then(() => {
+                    this.plugin.app.workspace.trigger('storyline:scene-focus', scene.filePath);
+                });
+            });
+            badge.addEventListener('dblclick', (ev) => ev.stopPropagation());
+        }
+
         // Intercept internal-link clicks before card-level handlers
         card.addEventListener('click', (e) => {
             const target = e.target as HTMLElement;
