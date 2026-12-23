@@ -59,7 +59,9 @@ import { CommentComposerModal, createScribeCommentMarkup, findCommentSourceOffse
 import { createCommentEditorExtension } from './services/CommentEditorExtension';
 import { createReviewAnchorExtension } from './services/ReviewAnchorExtension';
 import { ReviewManager, REVIEWS_CHANGED_EVENT } from './services/ReviewManager';
-import { ReviewRequestModal } from './components/ReviewRequestModal';
+import { ReviewRequestModal, copyText } from './components/ReviewRequestModal';
+import { passLensLabel } from './models/Review';
+import type { ReviewRequest } from './models/Review';
 import type { ReviewScope } from './utils/reviewScope';
 import { ReviewView } from './views/ReviewView';
 import { locateReviewPassage } from './utils/reviewAnchors';
@@ -701,6 +703,12 @@ export default class SceneCardsPlugin extends Plugin {
             id: 'request-review',
             name: 'Request review…',
             callback: () => this.openReviewRequest(),
+        });
+
+        this.addCommand({
+            id: 'copy-review-command',
+            name: 'Copy review command…',
+            callback: () => { void this.copyPendingReviewCommand(); },
         });
 
         this.addCommand({
@@ -2550,6 +2558,23 @@ export default class SceneCardsPlugin extends Plugin {
         return null;
     }
 
+    /** Copy the /storyline-review command for a waiting request (picker if there are several). */
+    async copyPendingReviewCommand(): Promise<void> {
+        await this.reviewManager.load(true);
+        const pending = this.reviewManager.getPendingRequests();
+        const copy = async (req: ReviewRequest) => {
+            await copyText(this.reviewManager.requestCommand(req.filePath ?? ''));
+            new Notice('Review command copied: paste it into Claude.');
+        };
+        if (pending.length === 0) {
+            new Notice('No reviews are waiting. Use "Request review…" to start one.');
+        } else if (pending.length === 1) {
+            await copy(pending[0]);
+        } else {
+            new ReviewRequestPicker(this.app, pending, req => { void copy(req); }).open();
+        }
+    }
+
     /** Open the "New review" dialog for the given (or active) scene. */
     openReviewRequest(scope?: ReviewScope, scenePath?: string): void {
         if (!this.sceneManager.activeProject) {
@@ -4015,6 +4040,20 @@ export default class SceneCardsPlugin extends Plugin {
 /**
  * Fuzzy-search modal for quick project switching from the command palette.
  */
+class ReviewRequestPicker extends FuzzySuggestModal<ReviewRequest> {
+    constructor(app: App, private requests: ReviewRequest[], private onPick: (req: ReviewRequest) => void) {
+        super(app);
+        this.setPlaceholder('Which waiting review?');
+    }
+    getItems(): ReviewRequest[] { return this.requests; }
+    getItemText(req: ReviewRequest): string {
+        const scope = [req.scope?.type, req.scope?.label].filter(Boolean).join(': ');
+        const when = req.created ? req.created.replace('T', ' ').slice(0, 16) : '';
+        return `${passLensLabel({ id: req.id, issues: [], lenses: req.lenses })} — ${scope}${when ? ' · ' + when : ''}`;
+    }
+    onChooseItem(req: ReviewRequest): void { this.onPick(req); }
+}
+
 class ProjectSwitcherModal extends FuzzySuggestModal<StoryLineProject> {
     private projects: StoryLineProject[];
     private onChoose: (project: StoryLineProject) => void;

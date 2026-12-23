@@ -166,8 +166,18 @@ export class ReviewView extends ItemView {
         if (this.refreshTimer !== null) window.clearTimeout(this.refreshTimer);
         this.refreshTimer = window.setTimeout(() => {
             this.refreshTimer = null;
+            // Don't redraw under the writer while they're typing a note.
+            if (this.isTypingNote()) {
+                this.scheduleRender(500);
+                return;
+            }
             void this.render();
         }, delay);
+    }
+
+    private isTypingNote(): boolean {
+        const active = document.activeElement;
+        return active instanceof HTMLElement && active.dataset.role === 'status-note' && this.containerEl.contains(active);
     }
 
     private currentScope(): { scenes: Scene[]; label: string } {
@@ -177,16 +187,20 @@ export class ReviewView extends ItemView {
         return scenesInScope(this.sceneManager, this.reviewScope, current);
     }
 
-    /** Pending requests that touch the scenes in scope (all of them in novel scope). */
+    /**
+     * Every pending request, whatever the scope, so a lost command can always
+     * be copied again. Requests outside the current scope are dimmed.
+     */
     private renderRequests(body: HTMLElement, ids: Set<string>): void {
         const manager = this.plugin.reviewManager;
-        const pending = manager.getPendingRequests().filter(r => (
-            this.reviewScope === 'novel' || (r.scope?.sceneIds ?? []).some(id => ids.has(id))
-        ));
+        const pending = manager.getPendingRequests();
         if (pending.length === 0) return;
         const list = body.createDiv('sl-review-requests');
+        list.createDiv({ cls: 'sl-review-requests-title', text: `Waiting for Claude (${pending.length})` });
         for (const req of pending) {
             const row = list.createDiv('sl-review-request');
+            const inScope = this.reviewScope === 'novel' || (req.scope?.sceneIds ?? []).some(id => ids.has(id));
+            if (!inScope) row.addClass('is-elsewhere');
             const head = row.createDiv('sl-review-request-head');
             head.createSpan({ cls: 'sl-review-badge sl-review-badge-waiting', text: 'waiting' });
             head.createSpan({ cls: 'sl-review-pass-lenses', text: ` ${passLensLabel({ id: req.id, issues: [], lenses: req.lenses })}` });
@@ -234,6 +248,11 @@ export class ReviewView extends ItemView {
             texts.set(id, file instanceof TFile ? await this.app.vault.cachedRead(file) : undefined);
         }
         if (token !== this.renderToken) return;
+        // A render already in flight when the writer started typing: try again later.
+        if (this.isTypingNote()) {
+            this.scheduleRender(500);
+            return;
+        }
 
         body.empty();
         this.renderRequests(body, ids);
@@ -337,12 +356,43 @@ export class ReviewView extends ItemView {
             sug.createSpan({ cls: 'sl-review-label', text: 'Approach: ' });
             sug.appendText(issue.suggestion);
         }
-        if (issue.statusNote) card.createDiv({ cls: 'sl-review-status-note', text: issue.statusNote });
+        const responded = issue.status === 'agree' || issue.status === 'disagree' || issue.status === 'ignore';
+        if (responded && issue.kind !== 'fix') {
+            this.renderStatusNoteInput(card, entry);
+        } else if (issue.statusNote) {
+            card.createDiv({ cls: 'sl-review-status-note', text: issue.statusNote });
+        }
         if (this.reviewScope === 'novel' || this.plugin.reviewManager.getPasses().length > 1) {
             card.createDiv({ cls: 'sl-review-card-pass', text: `${passLensLabel(pass)}${pass.created ? ' · ' + pass.created : ''}` });
         }
 
         this.renderActions(card, entry, scene, stale);
+    }
+
+    /** One-line "why" box under a response. Saves on Enter or when focus leaves. */
+    private renderStatusNoteInput(card: HTMLElement, entry: ReviewEntry): void {
+        const input = card.createEl('input', {
+            cls: 'sl-review-status-note-input',
+            type: 'text',
+            attr: {
+                placeholder: entry.issue.status === 'agree' ? 'Note (optional)' : 'Why? (optional, helps later reviews)',
+                'data-role': 'status-note',
+                'aria-label': 'Note on your response',
+            },
+        });
+        input.value = entry.issue.statusNote ?? '';
+        const save = async () => {
+            if ((entry.issue.statusNote ?? '') === input.value.trim()) return;
+            await this.plugin.reviewManager.setStatusNote(entry, input.value);
+            input.addClass('is-saved');
+            window.setTimeout(() => input.removeClass('is-saved'), 900);
+        };
+        input.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter') { ev.preventDefault(); input.blur(); }
+            if (ev.key === 'Escape') { input.value = entry.issue.statusNote ?? ''; input.blur(); }
+        });
+        input.addEventListener('blur', () => { void save(); });
+        input.addEventListener('click', (ev) => ev.stopPropagation());
     }
 
     private renderActions(card: HTMLElement, entry: ReviewEntry, scene: Scene, stale: boolean): void {

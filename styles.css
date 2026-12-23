@@ -14455,3 +14455,15 @@ body.sl-focus-active-global.sl-focus-dim-text .markdown-source-view.mod-cm6 .cm-
 .scene-card-review-badge.has-issues { color: var(--text-warning); border-color: var(--text-warning); }
 .scene-card-review-badge:hover { background: var(--background-modifier-active-hover); }
 .scene-card-review-badge svg { width: 11px; height: 11px; }
+
+/* StoryLineReview — note on a response */
+.sl-review-status-note-input {
+    width: 100%;
+    margin: 2px 0 var(--size-2-3);
+    font-size: var(--font-ui-smaller);
+    font-style: italic;
+    transition: border-color 0.3s;
+}
+.sl-review-status-note-input.is-saved { border-color: var(--color-green); }
+.sl-review-requests-title { font-size: var(--font-ui-smaller); color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.sl-review-request.is-elsewhere { opacity: 0.7; }

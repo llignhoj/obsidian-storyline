@@ -222,6 +222,26 @@ export class ReviewManager {
     }
 
     /**
+     * Set or clear the writer's note on their response ("deliberate hook").
+     * Stored on the issue and on the latest response in its history, so the
+     * review skill can see why something was dismissed.
+     */
+    async setStatusNote(entry: ReviewEntry, note: string): Promise<void> {
+        const { pass, issue } = entry;
+        const text = note.trim();
+        if ((issue.statusNote ?? '') === text) return;
+        if (text) issue.statusNote = text; else delete issue.statusNote;
+        const history = issue.statusHistory ?? [];
+        for (let i = history.length - 1; i >= 0; i--) {
+            if (history[i].status === 'agree' || history[i].status === 'disagree' || history[i].status === 'ignore') {
+                if (text) history[i].note = text; else delete history[i].note;
+                break;
+            }
+        }
+        await this.savePass(pass);
+    }
+
+    /**
      * Apply an agreed fix: replace the passage with `replacement`, remove its
      * anchors, and record agree → closed. Returns false if the passage can't
      * be found (stale), in which case nothing is changed.
