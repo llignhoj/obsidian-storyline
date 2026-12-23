@@ -11,6 +11,7 @@ import { Scene, resolveStatusCfg } from '../models/Scene';
 import { getRoleDisplay, relationDisplayLabel } from '../models/Character';
 import { StoryLocation } from '../models/Location';
 import { normalizeIndentWidth } from '../utils/manualIndent';
+import { stripReviewAnchors } from '../utils/reviewAnchors';
 import { renderManualIndentPreview } from './ManualIndentExtension';
 
 export type ExportFormat = 'md' | 'json' | 'html' | 'csv' | 'docx' | 'pdf';
@@ -178,7 +179,13 @@ export class ExportService {
             if (chCmp !== 0) return chCmp;
             return (a.sequence ?? 9999) - (b.sequence ?? 9999);
         });
-        return scenes;
+        // StoryLineReview: invisible review anchors never reach an export.
+        // Copies, so the cached scenes (and the files) keep their anchors.
+        return scenes.map(scene => (
+            scene.body && scene.body.includes('data-sl-anchor')
+                ? { ...scene, body: stripReviewAnchors(scene.body) }
+                : scene
+        ));
     }
 
     private getExportLabel(scope: ExportScope): string {

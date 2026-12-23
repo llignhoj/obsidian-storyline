@@ -5,6 +5,7 @@ import { Scene, SceneStatus, TIMELINE_MODES, TimelineMode } from '../models/Scen
 import { coerceString } from '../utils/narrow';
 import { tokenizeWords, DEFAULT_STORYLINE_LOCALE, resolveLocale, type StoryLineLocale } from '../utils/locale';
 import { stripManualIndentMarkers } from '../utils/manualIndent';
+import { stripReviewAnchors } from '../utils/reviewAnchors';
 
 /**
  * Issue #73 — frontmatter scene fields that point at other entities (scenes,
@@ -686,6 +687,7 @@ export class MetadataParser {
         }
         if (_excludeCalloutsFromWordcount) working = stripCallouts(working);
         working = stripManualIndentMarkers(working);
+        working = stripReviewAnchors(working);
         // Remove markdown headers, links, etc
         const cleaned = working
             .replace(/^#+\s+.*/gm, '')
@@ -713,6 +715,7 @@ export class MetadataParser {
         }
         if (_excludeCalloutsFromWordcount) working = stripCallouts(working);
         working = stripManualIndentMarkers(working);
+        working = stripReviewAnchors(working);
         const cleaned = working
             .replace(/^#+\s+.*/gm, '')
             .replace(/\[\[.*?\]\]/g, '')

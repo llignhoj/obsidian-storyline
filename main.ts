@@ -56,6 +56,7 @@ import { ExportModal } from './components/ExportModal';
 import { CodexExportModal } from './components/CodexExportModal';
 import { CommentComposerModal, createScribeCommentMarkup, findCommentSourceOffset } from './components/CommentsPanel';
 import { createCommentEditorExtension } from './services/CommentEditorExtension';
+import { createReviewAnchorExtension } from './services/ReviewAnchorExtension';
 import { WritingTracker } from './services/WritingTracker';
 import { SnapshotManager } from './services/SnapshotManager';
 import { ViewSnapshotService } from './services/ViewSnapshotService';
@@ -158,6 +159,8 @@ export default class SceneCardsPlugin extends Plugin {
             if (!filePath && activeFile?.extension === 'md') filePath = activeFile.path;
             if (filePath) void this.focusCommentInSidebar(filePath, commentId);
         }));
+        // StoryLineReview: hide invisible review anchors in the editor
+        this.registerEditorExtension(createReviewAnchorExtension());
         this.registerEditorExtension(createManualIndentExtension(() => ({
             paragraph: this.getManualIndentWidths().paragraph,
             inline: this.getManualIndentWidths().inline,
