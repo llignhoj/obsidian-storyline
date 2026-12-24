@@ -14467,3 +14467,8 @@ body.sl-focus-active-global.sl-focus-dim-text .markdown-source-view.mod-cm6 .cm-
 .sl-review-status-note-input.is-saved { border-color: var(--color-green); }
 .sl-review-requests-title { font-size: var(--font-ui-smaller); color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .sl-review-request.is-elsewhere { opacity: 0.7; }
+
+/* Virtual scrolling swaps cards and resizes its spacers as you scroll. If the
+   browser anchors scrolling on those cards, it "corrects" the scroll position
+   after every swap and the view jumps. Never anchor on them. */
+.virtual-scroll-inner { overflow-anchor: none; }

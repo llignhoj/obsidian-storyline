@@ -47,6 +47,8 @@ export class VirtualScroller<T> {
     private contentEl: HTMLElement | null = null;
 
     private scrollHandler: (() => void) | null = null;
+    private ancestorScrollHandler: ((e: Event) => void) | null = null;
+    private doc: Document | null = null;
     private lastStart = -1;
     private lastEnd = -1;
     /** Measured heights per item index (px). Filled in as items render. */
@@ -80,6 +82,17 @@ export class VirtualScroller<T> {
 
         this.scrollHandler = () => this.onScroll();
         this.container.addEventListener('scroll', this.scrollHandler, { passive: true });
+        // The container may not be what scrolls: a snippet or layout can let
+        // columns grow to full height so an ancestor scrolls instead. Listen
+        // for scrolls on any ancestor too (scroll events don't bubble, so
+        // capture them at the document).
+        this.doc = this.container.doc ?? activeDocument;
+        this.ancestorScrollHandler = (e: Event) => {
+            const target = e.target;
+            if (target === this.container) return; // handled above
+            if (target === this.doc || (target instanceof Node && target.contains(this.container))) this.onScroll();
+        };
+        this.doc.addEventListener('scroll', this.ancestorScrollHandler, { capture: true, passive: true });
 
         // Initial render
         this.onScroll();
@@ -102,6 +115,10 @@ export class VirtualScroller<T> {
         if (this.scrollHandler) {
             this.container.removeEventListener('scroll', this.scrollHandler);
             this.scrollHandler = null;
+        }
+        if (this.ancestorScrollHandler && this.doc) {
+            this.doc.removeEventListener('scroll', this.ancestorScrollHandler, { capture: true });
+            this.ancestorScrollHandler = null;
         }
     }
 
@@ -135,11 +152,31 @@ export class VirtualScroller<T> {
         return this.items.length;
     }
 
+    /**
+     * The visible window, in pixels from the top of the items. Normally the
+     * container scrolls; when it has grown to full height instead, use the
+     * nearest ancestor that does scroll.
+     */
+    private viewport(): { scrollTop: number; viewHeight: number } {
+        const c = this.container;
+        const scrolls = (el: HTMLElement) =>
+            /(auto|scroll)/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 1;
+        if (scrolls(c)) return { scrollTop: c.scrollTop, viewHeight: c.clientHeight };
+        const itemsTop = (this.innerEl ?? c).getBoundingClientRect().top;
+        let p = c.parentElement;
+        while (p && !scrolls(p)) p = p.parentElement;
+        if (!p) {
+            const win = c.win ?? window;
+            return { scrollTop: Math.max(0, -itemsTop), viewHeight: win.innerHeight };
+        }
+        const parentTop = p.getBoundingClientRect().top;
+        return { scrollTop: Math.max(0, parentTop - itemsTop), viewHeight: p.clientHeight };
+    }
+
     private onScroll(): void {
         if (!this.contentEl || !this.topSpacer || !this.bottomSpacer) return;
 
-        const scrollTop = this.container.scrollTop;
-        const viewHeight = this.container.clientHeight;
+        const { scrollTop, viewHeight } = this.viewport();
 
         // Compute the visible window using measured heights where
         // available so variable-height cards don't cause the scroll to
