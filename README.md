@@ -6,6 +6,55 @@ StoryLine transforms your Obsidian vault into a complete book planning and writi
 
 ---
 
+## About this fork
+
+This is a personal fork of [StoryLine](https://github.com/PixeroJan/obsidian-storyline) by Jan Sandström, maintained at [llignhoj/obsidian-storyline](https://github.com/llignhoj/obsidian-storyline). Everything below this section describes Jan's plugin and still applies. This section lists only what the fork adds or changes. The fork installs as a separate plugin (`storyline-dev`) so it can sit alongside the original.
+
+### Scene order manifest *(opt-in)*
+
+Setting: **Store scene order in project file** (off by default).
+
+- Reading order lives in `System/scene-order.json` as a list of stable scene IDs, one per line. Reordering writes that one file instead of renumbering `sequence` in every scene, so diffs and sync stay quiet.
+- Act and chapter stay in scene frontmatter. Moving a scene between acts never moves or renames its file.
+- Missing scene IDs are assigned once. Duplicates (copied files) are resolved by letting the oldest file keep the ID.
+- Turning it on migrates from the current `sequence` values; turning it off writes the order back into them.
+- In this mode new scenes are named by title only, and the filename sync command strips old `01-05 ` style prefixes.
+- Commands: **Remove sequence fields from scene files** and **Write scene order into scene files (sequence)**.
+- Archive and restore keep a scene's position in the order.
+
+### Board
+
+- **Move chapters** by dragging a chapter column by its header (drop on the left or right half of another column), or with **Move chapter left/right** in the column header menu. Scenes, labels, descriptions and word goals move with the chapter.
+- A card dropped into a chapter column also joins that chapter's act, so it lands in the right place in the reading order.
+- **Review badges** on scene cards show open review issues and fixes. Click one to open the Reviews sidebar on that scene.
+- Fix: long columns (40+ scenes, e.g. grouping by POV) no longer show only their first few cards when a CSS snippet lets columns grow to full height and the whole board scrolls. Scrolling in long columns also no longer jumps.
+
+### Chronology view *(new)*
+
+A **Chronology** tab beside Plotlines: each person's own order of events, side by side, for stories where people live the same events in different orders (time travel, flashbacks, shifting POVs).
+
+- Stored in `System/chronology.json`: one list of scene IDs per person, plus optional per-person notes, revision links and placement rules. Scene frontmatter is not touched.
+- One column per person, with the character's Codex portrait. The longest list goes in the middle and the others are arranged to give the fewest crossing lines.
+- A scene shared by two people is joined across their columns: flat when their orders agree, diagonal when they don't.
+- **Placement rules:** right-click a card to say it *happened before*, *after* or *together with* a scene in another column. The layout works out rows from these rules; a rule that contradicts the timelines is reported, not silently ignored.
+- **Editing:** add scenes with the **+** in a column header, between cards, or by the command **Add current scene to a timeline…**; drag to reorder; while dragging, empty rows show drop slots and nothing moves; remove with the **×** on a card.
+- **Suggestions** per column (scenes that list the person in `characters` or as POV but aren't placed yet) and an **Unplaced** list of scenes in no one's timeline.
+- **People** menu to hide columns (remembered per project on this device).
+- **Checks:** missing scenes, duplicates, broken links and contradicted rules as errors; crossings, `characters` gaps, unplaced scenes and differences from reading order as notes.
+- Off-page events are ordinary scenes marked `inactive: true` and `offpage: true` (a custom property), shown with a dashed outline.
+
+### StoryLineReview *(new)*
+
+Editorial review passes that live alongside the manuscript without changing the prose.
+
+- **Reviews sidebar** lists issues and suggested fixes for the current scene, chapter or novel. Each issue can be agreed with, disagreed with or ignored, with an optional note saying why (the note is kept for later reviews).
+- **Invisible anchors** tie each issue to a passage in the scene. They're hidden in the editor and stripped from exports. Click an issue to jump to its passage.
+- **Review requests:** the **+** in the Reviews sidebar, or the command **Request review…**, picks a scope and a review "lens" (a note tagged `storyline/lens`, plus optional genre and style lenses). It writes a request to `System/reviews/requests/` and copies a command to the clipboard. The review itself is done outside the plugin (for example by an AI agent) and written back to `System/reviews/` as a JSON file, which the sidebar picks up.
+- Waiting requests stay listed in the sidebar with **Copy command** and **Cancel**; **Copy review command…** recovers a lost command.
+- Exports (Markdown, HTML, DOCX) strip inline comments as well as review anchors.
+
+---
+
 ## Support StoryLine
 
 If StoryLine helps your writing, please consider buying me a coffee. Donations keep the plugin actively maintained.
