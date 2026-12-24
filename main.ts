@@ -27,6 +27,7 @@ import {
     SYNOPSIS_VIEW_TYPE,
     DETAILS_VIEW_TYPE,
     REVIEW_VIEW_TYPE,
+    CHRONOLOGY_VIEW_TYPE,
 } from './constants';
 import { PlotgridView } from './views/PlotgridView';
 import type { PlotGridData } from './models/PlotGridData';
@@ -64,6 +65,8 @@ import { passLensLabel } from './models/Review';
 import type { ReviewRequest } from './models/Review';
 import type { ReviewScope } from './utils/reviewScope';
 import { ReviewView } from './views/ReviewView';
+import { ChronologyView, addSceneToTimelineFlow } from './views/ChronologyView';
+import { ChronologyManifest, CHRONOLOGY_CHANGED_EVENT } from './services/ChronologyManifest';
 import { locateReviewPassage } from './utils/reviewAnchors';
 import { WritingTracker } from './services/WritingTracker';
 import { SnapshotManager } from './services/SnapshotManager';
@@ -114,6 +117,7 @@ export default class SceneCardsPlugin extends Plugin {
     seriesManager!: SeriesManager;
     researchManager!: ResearchManager;
     reviewManager!: ReviewManager;
+    chronology!: ChronologyManifest;
     /** The leaf currently hosting a StoryLine view */
     storyLeaf: WorkspaceLeaf | null = null;
     /** Removes native browser tooltips (`title`) inside StoryLine UI */
@@ -243,6 +247,7 @@ export default class SceneCardsPlugin extends Plugin {
         this.cascadeRename = new CascadeRenameService(this.app, this.sceneManager, this.characterManager, this.locationManager);
         this.fieldTemplates = new FieldTemplateService(this.app, () => this.getProjectSystemFolder());
         this.reviewManager = new ReviewManager(this.app, () => this.getProjectSystemFolder());
+        this.chronology = new ChronologyManifest(this.app, () => this.getProjectSystemFolder());
         // Issue #71 — expose templates to parsers for top-level YAML mirroring
         setActiveTemplatesProvider(() => this.fieldTemplates.getAll());
         setTopLevelMirrorEnabled(this.settings.universalFieldsMirrorTopLevel !== false);
@@ -339,6 +344,9 @@ export default class SceneCardsPlugin extends Plugin {
         );
         this.registerView(REVIEW_VIEW_TYPE, (leaf) =>
             new ReviewView(leaf, this, this.sceneManager)
+        );
+        this.registerView(CHRONOLOGY_VIEW_TYPE, (leaf) =>
+            new ChronologyView(leaf, this, this.sceneManager)
         );
         this.registerView(RESEARCH_VIEW_TYPE, (leaf) =>
             new ResearchView(leaf, this, this.researchManager)
@@ -700,6 +708,24 @@ export default class SceneCardsPlugin extends Plugin {
         });
 
         this.addCommand({
+            id: 'open-chronology-view',
+            name: 'Open chronology view',
+            callback: () => this.activateView(CHRONOLOGY_VIEW_TYPE),
+        });
+
+        this.addCommand({
+            id: 'add-scene-to-timeline',
+            name: 'Add current scene to a timeline…',
+            checkCallback: (checking: boolean) => {
+                const path = this.findCurrentScenePath();
+                const scene = path ? this.sceneManager.getScene(path) : undefined;
+                if (!scene) return false;
+                if (!checking) void addSceneToTimelineFlow(this, scene);
+                return true;
+            },
+        });
+
+        this.addCommand({
             id: 'request-review',
             name: 'Request review…',
             callback: () => this.openReviewRequest(),
@@ -900,6 +926,14 @@ export default class SceneCardsPlugin extends Plugin {
             if (this.reviewManager.consumeOwnWrite(path)) return;
             void this.reviewManager.load(true).then(() => this.app.workspace.trigger(REVIEWS_CHANGED_EVENT));
         };
+        // Chronology: reload the view when chronology.json changes outside it.
+        const onChronologyFileChange = (path: string): void => {
+            if (!this.chronology?.isChronologyFile(path)) return;
+            void this.chronology.isOwnWrite().then(own => { if (!own) this.app.workspace.trigger(CHRONOLOGY_CHANGED_EVENT); });
+        };
+        this.registerEvent(this.app.vault.on('modify', (file) => onChronologyFileChange(file.path)));
+        this.registerEvent(this.app.vault.on('create', (file) => onChronologyFileChange(file.path)));
+        this.registerEvent(this.app.vault.on('delete', (file) => { if (this.chronology?.isChronologyFile(file.path)) this.app.workspace.trigger(CHRONOLOGY_CHANGED_EVENT); }));
         this.registerEvent(this.app.vault.on('create', (file) => onReviewFileChange(file.path)));
         this.registerEvent(this.app.vault.on('modify', (file) => onReviewFileChange(file.path)));
         this.registerEvent(this.app.vault.on('delete', (file) => onReviewFileChange(file.path)));
@@ -3136,6 +3170,7 @@ export default class SceneCardsPlugin extends Plugin {
             NAVIGATOR_VIEW_TYPE,
             MANUSCRIPT_VIEW_TYPE,
             RESEARCH_VIEW_TYPE,
+            CHRONOLOGY_VIEW_TYPE,
         ];
 
         for (const viewType of viewTypes) {

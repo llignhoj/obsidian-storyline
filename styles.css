@@ -14468,6 +14468,96 @@ body.sl-focus-active-global.sl-focus-dim-text .markdown-source-view.mod-cm6 .cm-
 .sl-review-requests-title { font-size: var(--font-ui-smaller); color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .sl-review-request.is-elsewhere { opacity: 0.7; }
 
+/* ── Chronology view ─────────────────────────────── */
+.sl-chrono-container { display: flex; flex-direction: column; height: 100%; padding: 0 !important; overflow: hidden; }
+.sl-chrono-container > .story-line-toolbar { flex: 0 0 auto; }
+.sl-chrono-head { display: flex; align-items: flex-start; gap: 8px; padding: 6px 16px; flex: 0 0 auto; flex-wrap: wrap; }
+.sl-chrono-btn { display: inline-flex; align-items: center; gap: 4px; font-size: var(--font-ui-smaller); }
+.sl-chrono-btn-icon { display: inline-flex; }
+.sl-chrono-btn-icon svg { width: 14px; height: 14px; }
+.sl-chrono-checks { flex: 1 1 auto; min-width: 200px; }
+.sl-chrono-checks-summary { font-size: var(--font-ui-smaller); }
+.sl-chrono-checks-summary.has-errors { color: var(--text-error); }
+.sl-chrono-checks-list { margin-top: 6px; max-height: 200px; overflow-y: auto; font-size: var(--font-ui-smaller); color: var(--text-muted); }
+.sl-chrono-check { padding: 3px 0; border-bottom: 1px solid var(--background-modifier-border); display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.sl-chrono-check.is-error { color: var(--text-error); }
+.sl-chrono-empty { padding: 24px 16px; color: var(--text-muted); }
+.sl-chrono-scroll { flex: 1 1 auto; overflow: auto; position: relative; }
+.sl-chrono-headers { position: sticky; top: 0; z-index: 3; height: 34px; background: var(--background-primary); border-bottom: 1px solid var(--background-modifier-border); }
+.sl-chrono-colhead { position: absolute; top: 4px; }
+.sl-chrono-colhead-top { display: flex; align-items: center; gap: 6px; height: 26px; }
+.sl-chrono-person { font-weight: var(--font-semibold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sl-chrono-count { color: var(--text-faint); font-size: var(--font-ui-smaller); }
+.sl-chrono-tray-toggle { margin-left: auto; font-size: var(--font-ui-smaller); padding: 0 6px; height: 22px; }
+.sl-chrono-tray { margin-top: 4px; max-height: 240px; overflow-y: auto; background: var(--background-secondary); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-s); padding: 4px; box-shadow: var(--shadow-s); }
+.sl-chrono-tray-empty { color: var(--text-faint); font-size: var(--font-ui-smaller); padding: 4px; }
+.sl-chrono-chip { display: flex; align-items: center; gap: 4px; padding: 3px 6px; margin: 2px 0; border-radius: var(--radius-s); background: var(--background-primary); border: 1px dashed var(--background-modifier-border-hover); cursor: grab; font-size: var(--font-ui-smaller); }
+.sl-chrono-chip-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sl-chrono-chip-x { display: inline-flex; color: var(--text-faint); cursor: pointer; }
+.sl-chrono-chip-x svg { width: 12px; height: 12px; }
+.sl-chrono-chip-x:hover { color: var(--text-error); }
+.sl-chrono-canvas { position: relative; }
+.sl-chrono-svg { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+.sl-chrono-join { fill: none; stroke: var(--text-faint); stroke-width: 1.5; opacity: 0.7; }
+.sl-chrono-join.is-diagonal { stroke: var(--color-orange); opacity: 0.8; }
+.sl-chrono-bracket { fill: none; stroke: var(--interactive-accent); stroke-width: 2; pointer-events: stroke; }
+.sl-chrono-card { position: absolute; box-sizing: border-box; padding: 4px 8px; border-radius: var(--radius-s); border: 1.5px solid var(--background-modifier-border-hover); background: var(--background-primary); cursor: pointer; overflow: hidden; z-index: 1; }
+.sl-chrono-card:hover { border-color: var(--interactive-accent); }
+.sl-chrono-card.is-pov { background: var(--background-secondary-alt); border-color: var(--text-muted); }
+.sl-chrono-card.is-offpage { border-style: dashed; background: transparent; }
+.sl-chrono-card.is-offpage .sl-chrono-card-title { font-style: italic; }
+.sl-chrono-card.is-missing { border-color: var(--text-error); color: var(--text-error); }
+.sl-chrono-card.has-note .sl-chrono-card-sub { font-style: italic; color: var(--text-normal); }
+.sl-chrono-card.is-drop-before, .sl-chrono-gap.is-drop-before, .sl-chrono-empty-col.is-drop-before { box-shadow: 0 -4px 0 0 var(--interactive-accent); }
+.sl-chrono-card.is-drop-after { box-shadow: 0 4px 0 0 var(--interactive-accent); }
+.sl-chrono-card-title { font-size: var(--font-ui-small); font-weight: var(--font-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sl-chrono-card-sub { font-size: var(--font-ui-smaller); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sl-chrono-gap { position: absolute; height: 14px; display: flex; justify-content: center; align-items: center; z-index: 2; }
+.sl-chrono-gap-btn { opacity: 0; width: 18px; height: 14px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 7px; transition: opacity 120ms; }
+.sl-chrono-gap-btn svg { width: 11px; height: 11px; }
+.sl-chrono-gap:hover .sl-chrono-gap-btn, .sl-chrono-gap.is-drop-before .sl-chrono-gap-btn { opacity: 1; }
+.sl-chrono-pin { position: absolute; top: 3px; right: 4px; display: inline-flex; color: var(--interactive-accent); }
+.sl-chrono-pin svg { width: 12px; height: 12px; }
+.sl-chrono-chip { cursor: pointer; }
+.sl-chrono-chip:hover { border-color: var(--interactive-accent); }
+.sl-chrono-empty-col { position: absolute; box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 4px; border: 1.5px dashed var(--background-modifier-border-hover); border-radius: var(--radius-s); color: var(--text-muted); font-size: var(--font-ui-small); cursor: pointer; z-index: 1; }
+.sl-chrono-empty-col:hover, .sl-chrono-empty-col.is-drop-before { border-color: var(--interactive-accent); color: var(--text-normal); }
+.sl-chrono-add-btn { height: 22px; width: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; margin-left: auto; }
+.sl-chrono-add-btn svg { width: 14px; height: 14px; }
+.sl-chrono-add-btn + .sl-chrono-tray-toggle { margin-left: 0; }
+.sl-chrono-card { padding-left: 18px; padding-right: 20px; }
+.sl-chrono-grip { position: absolute; left: 2px; top: 50%; transform: translateY(-50%); display: inline-flex; color: var(--text-faint); opacity: 0; cursor: grab; }
+.sl-chrono-grip svg { width: 13px; height: 13px; }
+.sl-chrono-remove { position: absolute; top: 3px; right: 3px; display: inline-flex; color: var(--text-faint); opacity: 0; border-radius: 3px; }
+.sl-chrono-remove svg { width: 13px; height: 13px; }
+.sl-chrono-remove:hover { color: var(--text-error); background: var(--background-modifier-hover); }
+.sl-chrono-card:hover .sl-chrono-grip, .sl-chrono-card:hover .sl-chrono-remove { opacity: 1; }
+.sl-chrono-pin { right: 4px; top: auto; bottom: 3px; }
+.sl-chrono-gap-btn { opacity: 0.35; }
+.sl-chrono-headers { height: 42px; }
+.sl-chrono-colhead-top { height: 32px; }
+.sl-chrono-avatar { flex: 0 0 28px; width: 28px; height: 28px; border-radius: 50%; overflow: hidden; background: var(--background-modifier-border); display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: var(--font-semibold); color: var(--text-muted); }
+.sl-chrono-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.sl-chrono-avatar.is-link { cursor: pointer; }
+.sl-chrono-avatar.is-link:hover { box-shadow: 0 0 0 2px var(--interactive-accent); }
+.sl-chrono-tray-toggle { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; }
+.sl-chrono-tray-toggle.is-empty { opacity: 0.5; }
+.sl-chrono-tray-toggle.is-open { background: var(--interactive-accent); color: var(--text-on-accent); }
+.sl-chrono-person { min-width: 0; flex: 1 1 auto; }
+.sl-chrono-add-btn { margin-left: 0; flex: 0 0 auto; }
+.sl-chrono-count { flex: 0 0 auto; }
+.sl-chrono-chip { cursor: grab; }
+.sl-chrono-chip-add { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 4px; color: var(--interactive-accent); cursor: pointer; flex: 0 0 auto; }
+.sl-chrono-chip-add svg { width: 13px; height: 13px; }
+.sl-chrono-chip-add:hover { background: var(--interactive-accent); color: var(--text-on-accent); }
+.sl-chrono-slot { position: absolute; box-sizing: border-box; border: 1.5px dashed var(--background-modifier-border); border-radius: var(--radius-s); color: var(--text-faint); font-size: var(--font-ui-smaller); display: flex; align-items: center; justify-content: center; z-index: 2; transition: background 80ms, border-color 80ms; }
+.sl-chrono-slot.is-drop-before { border-color: var(--interactive-accent); border-style: solid; background: hsla(var(--interactive-accent-hsl), 0.15); color: var(--text-normal); box-shadow: none; }
+.sl-chrono-card.is-drag-source { opacity: 0.35; }
+.sl-chrono-btn.is-open { background: var(--interactive-accent); color: var(--text-on-accent); }
+.sl-chrono-unplaced { flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 16px 8px; max-height: 140px; overflow-y: auto; border-bottom: 1px solid var(--background-modifier-border); background: var(--background-secondary); }
+.sl-chrono-unplaced .sl-chrono-chip { margin: 0; max-width: 260px; }
+.sl-chrono-chip.is-inactive .sl-chrono-chip-label { font-style: italic; color: var(--text-muted); }
+
 /* Virtual scrolling swaps cards and resizes its spacers as you scroll. If the
    browser anchors scrolling on those cards, it "corrects" the scroll position
    after every swap and the view jumps. Never anchor on them. */

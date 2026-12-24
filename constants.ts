@@ -22,4 +22,5 @@ export const NOTES_VIEW_TYPE = 'story-line-notes';
 export const SYNOPSIS_VIEW_TYPE = 'story-line-synopsis';
 export const DETAILS_VIEW_TYPE = 'story-line-scene-details';
 export const REVIEW_VIEW_TYPE = 'story-line-review';
+export const CHRONOLOGY_VIEW_TYPE = 'story-line-chronology';
  
