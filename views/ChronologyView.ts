@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-floating-promises, @typescript-eslint/no-misused-promises -- floating promises are intentional in DOM/event handlers */
-import { App, FuzzySuggestModal, ItemView, Menu, Notice, TFile, WorkspaceLeaf, setIcon, setTooltip } from 'obsidian';
+import { App, FuzzySuggestModal, ItemView, Menu, Modal, Notice, TFile, WorkspaceLeaf, setIcon, setTooltip } from 'obsidian';
 import type SceneCardsPlugin from '../main';
 import type { SceneManager } from '../services/SceneManager';
 import type { Scene } from '../models/Scene';
@@ -9,10 +9,11 @@ import { applyMobileClass } from '../components/MobileAdapter';
 import { resolveImagePath } from '../components/ImagePicker';
 import { orderedScenes } from '../utils/reviewScope';
 import {
-    CHRONOLOGY_CHANGED_EVENT, ChronologyData, ChronologyEntry, ChronologyPlace, PlaceRel, compactEntry,
+    CHRONOLOGY_CHANGED_EVENT, ChronologyData, ChronologyEntry, ChronologyLink, ChronologyPlace, PlaceRel, compactEntry,
     emptyChronology, entryId, entryNote, entryPlace,
 } from '../services/ChronologyManifest';
 import { PlaceRule, layoutChronology, orderCrossings, outOfOrder } from '../utils/chronologyLayout';
+import { LinkSpan, linkSpansFor, overlappingSpans } from '../utils/chronologyLinks';
 
 const REL_LABEL: Record<PlaceRel, string> = { before: 'Happened before', after: 'Happened after', with: 'Happened together with' };
 
@@ -22,6 +23,8 @@ const ROW_H = 58;
 const CARD_H = 46;
 const PAD = 16;
 const DRAG_MIME = 'application/x-storyline-chronology';
+/** Horizontal step between nested link brackets. */
+const TRACK_W = 7;
 
 interface DragPayload { id: string; person?: string; from: 'card' | 'tray' }
 
@@ -44,6 +47,8 @@ export class ChronologyView extends ItemView {
     /** Set while a card or suggestion is being dragged: the columns open up drop slots. */
     private dragging: DragPayload | null = null;
     private dragCleanup: (() => void) | null = null;
+    /** Set while choosing the end scene of a link: clicks in that person's column finish it. */
+    private linking: { person: string; from: string; finish?: number } | null = null;
 
     constructor(leaf: WorkspaceLeaf, private plugin: SceneCardsPlugin, private sceneManager: SceneManager) {
         super(leaf);
@@ -59,6 +64,9 @@ export class ChronologyView extends ItemView {
     async onOpen(): Promise<void> {
         this.plugin.storyLeaf = this.leaf;
         this.registerEvent(this.app.workspace.on(CHRONOLOGY_CHANGED_EVENT as 'quit', () => { void this.refresh(); }));
+        this.registerDomEvent(this.containerEl.ownerDocument, 'keydown', (e: KeyboardEvent) => {
+            if (e.key === 'Escape' && this.linking) { this.linking = null; this.render(); }
+        });
         await this.sceneManager.initialize();
         await this.refresh();
     }
@@ -106,7 +114,10 @@ export class ChronologyView extends ItemView {
     private async removeAt(person: string, index: number): Promise<void> {
         const list = this.data?.timelines[person];
         if (!list) return;
+        const id = entryId(list[index]);
         list.splice(index, 1);
+        // Links for this person that used the scene no longer apply to them.
+        if (!list.some(e => entryId(e) === id)) this.dropPersonFromLinks(person, l => l.from === id || l.to === id);
         await this.save();
     }
 
@@ -115,6 +126,94 @@ export class ChronologyView extends ItemView {
         const d = this.data.dismissed ?? (this.data.dismissed = {});
         (d[person] ?? (d[person] = [])).push(id);
         await this.save();
+    }
+
+    // ── Links ──────────────────────────────────────────
+
+    private dropPersonFromLinks(person: string, match: (l: ChronologyLink) => boolean): void {
+        if (!this.data) return;
+        this.data.links = this.data.links.flatMap(l => {
+            if (!match(l) || !l.people.includes(person)) return [l];
+            const people = l.people.filter(p => p !== person);
+            return people.length ? [{ ...l, people }] : [];
+        });
+    }
+
+    private linkTypes(): string[] {
+        const types = new Set<string>();
+        for (const l of this.data?.links ?? []) if (l.type) types.add(l.type);
+        return [...types].sort();
+    }
+
+    private linkText(l: ChronologyLink): string {
+        const label = (id: string) => { const s = this.scenesById.get(id); return s ? sceneLabel(s) : id; };
+        return `${l.type || 'link'}: ${label(l.from)} → ${l.to ? label(l.to) : (l.open ? 'open' : 'unfinished')}`;
+    }
+
+    private startLink(person: string, from: string, finish?: number): void {
+        this.linking = { person, from, finish };
+        this.render();
+    }
+
+    /** Called with the end scene, or undefined for "leave open". */
+    private finishLink(to: string | undefined): void {
+        const linking = this.linking;
+        if (!linking || !this.data) return;
+        this.linking = null;
+        if (linking.finish !== undefined) {
+            const l = this.data.links[linking.finish];
+            if (l) { l.to = to; if (to) delete l.open; else l.open = true; }
+            void this.save();
+            return;
+        }
+        const types = this.linkTypes();
+        new LinkTypeModal(this.app, types, types[0] ?? 'revision', (type) => {
+            if (!this.data) return;
+            const link: ChronologyLink = { from: linking.from, type, people: [linking.person] };
+            if (to) link.to = to; else link.open = true;
+            this.data.links.push(link);
+            void this.save();
+        }, () => this.render()).open();
+    }
+
+    private showLinkMenu(e: MouseEvent, linkIndex: number): void {
+        const data = this.data;
+        const link = data?.links[linkIndex];
+        if (!data || !link) return;
+        const menu = new Menu();
+        menu.addItem(i => i.setTitle(this.linkText(link)).setIcon('brackets').setDisabled(true));
+        menu.addSeparator();
+        menu.addItem(i => i.setTitle('Change type…').setIcon('pencil').onClick(() => {
+            new LinkTypeModal(this.app, this.linkTypes(), link.type, (type) => { link.type = type; void this.save(); }).open();
+        }));
+        const person = link.people.find(p => this.ids(p).includes(link.from));
+        if (person) {
+            menu.addItem(i => i.setTitle(link.to ? 'Move the end…' : 'Finish at a scene…').setIcon('corner-down-right')
+                .onClick(() => this.startLink(person, link.from, linkIndex)));
+        }
+        if (!link.to) {
+            menu.addItem(i => i.setTitle(link.open ? 'Report as unfinished' : 'Leave open on purpose').setIcon(link.open ? 'circle-dashed' : 'circle-check')
+                .onClick(() => { if (link.open) delete link.open; else link.open = true; void this.save(); }));
+        } else {
+            menu.addItem(i => i.setTitle('Make it open (remove the end)').setIcon('unlink')
+                .onClick(() => { delete link.to; link.open = true; void this.save(); }));
+        }
+        menu.addSeparator();
+        const candidates = Object.keys(data.timelines).filter(p => this.ids(p).includes(link.from) || link.people.includes(p));
+        for (const p of candidates) {
+            const on = link.people.includes(p);
+            menu.addItem(i => i.setTitle(`Show for ${p}`).setChecked(on).onClick(() => {
+                if (on && link.people.length === 1) { new Notice('A link needs at least one person. Delete it instead.'); return; }
+                link.people = on ? link.people.filter(x => x !== p) : [...link.people, p];
+                void this.save();
+            }));
+        }
+        menu.addSeparator();
+        menu.addItem(i => i.setTitle('Delete link').setIcon('trash').onClick(() => {
+            data.links.splice(linkIndex, 1);
+            void this.save();
+        }));
+        menu.showAtMouseEvent(e);
     }
 
     /** A character name as StoryLine knows it, so aliases match the column name. */
@@ -280,6 +379,16 @@ export class ChronologyView extends ItemView {
         const rules = this.rules().filter(r => !hidden.has(r.person) && !hidden.has(r.otherPerson));
         const layout = layoutChronology(visible.map(p => ({ person: p, ids: this.ids(p) })), rules);
         this.renderChecks(head, people, layout.rejected);
+        if (this.linking) {
+            const l = this.linking;
+            const from = this.scenesById.get(l.from);
+            const bar = container.createDiv('sl-chrono-linkbar');
+            bar.createSpan({ text: `Linking from ${from ? sceneLabel(from) : l.from}: click the scene where it ends in ${l.person}'s column.` });
+            const open = bar.createEl('button', { cls: 'sl-chrono-btn', text: 'Leave open' });
+            open.addEventListener('click', () => this.finishLink(undefined));
+            const cancel = bar.createEl('button', { cls: 'sl-chrono-btn', text: 'Cancel' });
+            cancel.addEventListener('click', () => { this.linking = null; this.render(); });
+        }
         if (this.unplacedOpen) this.renderUnplaced(container, unplaced, visible);
 
         if (people.length === 0) {
@@ -292,8 +401,14 @@ export class ChronologyView extends ItemView {
         }
 
         const newScroll = container.createDiv('sl-chrono-scroll');
-        const width = PAD * 2 + layout.columns.length * COL_W + (layout.columns.length - 1) * COL_GAP;
-        const colX = (c: number) => PAD + c * (COL_W + COL_GAP);
+        // Link brackets sit to the left of each column; nested ones need more room.
+        const spansByPerson = new Map<string, LinkSpan[]>();
+        for (const p of layout.columns) spansByPerson.set(p, linkSpansFor(p, this.ids(p), this.data.links).spans);
+        const maxTrack = Math.max(-1, ...[...spansByPerson.values()].flat().map(sp => sp.track));
+        const brRoom = maxTrack < 0 ? 0 : 10 + maxTrack * TRACK_W;
+        const gap = COL_GAP + Math.max(0, brRoom - 24);
+        const width = PAD * 2 + brRoom + layout.columns.length * COL_W + (layout.columns.length - 1) * gap;
+        const colX = (c: number) => PAD + brRoom + c * (COL_W + gap);
         const rowY = (r: number) => PAD + r * ROW_H;
 
         // Column headers (sticky) with suggestion trays.
@@ -378,21 +493,31 @@ export class ChronologyView extends ItemView {
         }
         const rowOf = new Map<string, number>(); // `${person}\u0000${id}` -> row
         for (const cell of layout.cells) rowOf.set(`${cell.person}\u0000${cell.id}`, cell.row);
-        for (const link of this.data.links) {
-            layout.columns.forEach((person, c) => {
-                const a = rowOf.get(`${person}\u0000${link.from}`), b = rowOf.get(`${person}\u0000${link.to}`);
-                if (a === undefined || b === undefined) return;
-                const yTop = rowY(Math.min(a, b)) + CARD_H / 2, yBot = rowY(Math.max(a, b)) + CARD_H / 2;
-                const x = colX(c) - 8;
+        layout.columns.forEach((person, c) => {
+            const cellRows = layout.cells.filter(x => x.person === person).sort((a, b) => a.index - b.index).map(x => x.row);
+            for (const sp of spansByPerson.get(person) ?? []) {
+                const r0 = cellRows[sp.start], r1 = cellRows[sp.end];
+                if (r0 === undefined || r1 === undefined) continue;
+                const yTop = rowY(r0) + CARD_H / 2;
+                const yBot = sp.open ? rowY(r1) + CARD_H + 10 : rowY(r1) + CARD_H / 2;
+                const tick = colX(c) - 2, x = colX(c) - 8 - sp.track * TRACK_W;
+                const d = sp.open ? `M ${tick} ${yTop} H ${x} V ${yBot}` : `M ${tick} ${yTop} H ${x} V ${yBot} H ${tick}`;
+                const g = document.createElementNS(svgNS, 'g');
                 const br = document.createElementNS(svgNS, 'path');
-                br.setAttribute('d', `M ${x + 6} ${yTop} H ${x} V ${yBot} H ${x + 6}`);
-                br.setAttribute('class', 'sl-chrono-bracket');
+                br.setAttribute('d', d);
+                br.setAttribute('class', `sl-chrono-bracket${sp.open ? (sp.link.open ? ' is-open' : ' is-unfinished') : ''}`);
+                const hit = document.createElementNS(svgNS, 'path');
+                hit.setAttribute('d', d);
+                hit.setAttribute('class', 'sl-chrono-bracket-hit');
                 const t = document.createElementNS(svgNS, 'title');
-                t.textContent = link.type || 'link';
-                br.appendChild(t);
-                svg.appendChild(br);
-            });
-        }
+                t.textContent = `${this.linkText(sp.link)}\nClick to edit.`;
+                hit.appendChild(t);
+                hit.addEventListener('click', (e) => this.showLinkMenu(e, sp.linkIndex));
+                hit.addEventListener('contextmenu', (e) => { e.preventDefault(); this.showLinkMenu(e, sp.linkIndex); });
+                g.append(br, hit);
+                svg.appendChild(g);
+            }
+        });
 
         // Cards and add-gaps.
         layout.columns.forEach((person, c) => {
@@ -512,11 +637,18 @@ export class ChronologyView extends ItemView {
                 .filter(Boolean).join('\n\n');
             if (tip) setTooltip(card, tip, { placement: 'right' });
             card.addEventListener('click', (e) => {
+                if (this.linking) {
+                    if (this.linking.person !== person) { new Notice(`Pick the end in ${this.linking.person}'s column. A link's ends are in the same timeline.`); return; }
+                    if (id === this.linking.from) { new Notice('Pick a different scene for the end, or choose to leave it open.'); return; }
+                    this.finishLink(id);
+                    return;
+                }
                 const file = this.app.vault.getAbstractFileByPath(scene.filePath);
                 if (file instanceof TFile) void this.app.workspace.getLeaf(e.metaKey || e.ctrlKey ? 'split' : 'tab').openFile(file);
             });
         }
         if (note) card.addClass('has-note');
+        if (this.linking) card.addClass(this.linking.person === person ? (id === this.linking.from ? 'is-link-source' : 'is-link-target') : 'is-link-dim');
         if (this.dragging?.from === 'card' && this.dragging.person === person && this.dragging.id === id) card.addClass('is-drag-source');
         const place = entryPlace(entry);
         if (place.length) {
@@ -550,6 +682,9 @@ export class ChronologyView extends ItemView {
                 .onClick(() => this.insertScene(person, id, index + 2, index)));
             menu.addItem(i => i.setTitle('Add scene after…').setIcon('plus')
                 .onClick(() => this.pickScene(person, index + 1)));
+            menu.addSeparator();
+            menu.addItem(i => i.setTitle('Start link here…').setIcon('brackets')
+                .onClick(() => this.startLink(person, id)));
             menu.addSeparator();
             if (Object.keys(this.data!.timelines).length > 1) {
                 for (const rel of ['before', 'after', 'with'] as PlaceRel[]) {
@@ -681,9 +816,45 @@ export class ChronologyView extends ItemView {
                 seen.add(id);
             }
         }
-        for (const l of data.links) {
+        data.links.forEach((l, li) => {
             for (const id of [l.from, l.to]) {
-                if (!this.scenesById.has(id) && !missing.has(id)) errors.push({ text: `A ${l.type || ''} link points at a missing scene ${id}.` });
+                if (id && !this.scenesById.has(id) && !missing.has(id)) errors.push({
+                    text: `A ${l.type || ''} link points at a missing scene ${id}.`,
+                    fix: async () => { data.links.splice(li, 1); await this.save(); },
+                });
+            }
+            if (!l.people.length) errors.push({
+                text: `${this.linkText(l)} isn't shown for anyone.`,
+                fix: async () => { data.links.splice(li, 1); await this.save(); },
+            });
+        });
+        const direction = new Map<number, { forward: string[]; back: string[] }>();
+        for (const p of people) {
+            const { spans, problems } = linkSpansFor(p, this.ids(p), data.links);
+            for (const sp of spans) {
+                if (sp.open) continue;
+                const d = direction.get(sp.linkIndex) ?? { forward: [], back: [] };
+                (sp.reversed ? d.back : d.forward).push(p);
+                direction.set(sp.linkIndex, d);
+            }
+            for (const pr of problems) {
+                const which = pr.kind === 'missing-start' ? pr.link.from : pr.link.to!;
+                if (missing.has(which)) continue;
+                errors.push({
+                    text: `${this.linkText(pr.link)} is shown for ${p}, but ${label(which)} isn't in ${p}'s timeline.`,
+                    fix: async () => {
+                        const l = data.links[pr.linkIndex];
+                        if (l) { l.people = l.people.filter(x => x !== p); if (!l.people.length) data.links.splice(pr.linkIndex, 1); }
+                        await this.save();
+                    },
+                });
+            }
+            for (const sp of spans) if (sp.open && !sp.link.open) notes.push(`Unfinished in ${p}'s timeline: ${this.linkText(sp.link)} has no end scene.`);
+            for (const [a, b] of overlappingSpans(spans)) notes.push(`Overlap in ${p}'s timeline: ${this.linkText(a.link)} and ${this.linkText(b.link)}.`);
+        }
+        for (const [li, d] of direction) {
+            if (d.forward.length && d.back.length) {
+                notes.push(`Opposite orders: ${d.forward.join(', ')} and ${d.back.join(', ')} live the two ends of ${this.linkText(data.links[li])} the other way round.`);
             }
         }
 
@@ -807,6 +978,34 @@ export class ScenePickModal extends FuzzySuggestModal<Scene> {
     getItems(): Scene[] { return this.scenes; }
     getItemText(s: Scene): string { return sceneLabel(s); }
     onChooseItem(s: Scene): void { this.onPick(s); }
+}
+
+/** Free-text link type, with existing types offered as suggestions. */
+export class LinkTypeModal extends Modal {
+    private done = false;
+    constructor(app: App, private types: string[], private initial: string, private onSubmit: (type: string) => void, private onCancel?: () => void) {
+        super(app);
+    }
+    onOpen(): void {
+        this.titleEl.setText('Link type');
+        const listId = `sl-chrono-types-${Date.now()}`;
+        const input = this.contentEl.createEl('input', { type: 'text', cls: 'sl-chrono-type-input', value: this.initial });
+        input.setAttribute('list', listId);
+        input.placeholder = 'For example: revision';
+        const list = this.contentEl.createEl('datalist');
+        list.id = listId;
+        for (const t of this.types) list.createEl('option', { value: t });
+        const row = this.contentEl.createDiv('modal-button-container');
+        const ok = row.createEl('button', { cls: 'mod-cta', text: 'Save' });
+        const submit = () => { this.done = true; this.close(); this.onSubmit(input.value.trim()); };
+        ok.addEventListener('click', submit);
+        input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
+        window.setTimeout(() => { input.focus(); input.select(); }, 0);
+    }
+    onClose(): void {
+        this.contentEl.empty();
+        if (!this.done) this.onCancel?.();
+    }
 }
 
 export class StringPickModal extends FuzzySuggestModal<string> {

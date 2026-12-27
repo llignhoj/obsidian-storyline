@@ -1,4 +1,5 @@
 import { App, normalizePath } from 'obsidian';
+import { defaultLinkPeople } from '../utils/chronologyLinks';
 
 /**
  * Chronology manifest: `System/chronology.json`.
@@ -22,10 +23,18 @@ export interface ChronologyPlace {
 
 export type ChronologyEntry = string | { scene: string; note?: string; place?: ChronologyPlace[] };
 
+/**
+ * Two scenes joined for some people, e.g. the two edits of a revision.
+ * Drawn only in the columns of `people`, each using that person's own order.
+ * With no `to`, the link is open: it runs to the end of those timelines.
+ */
 export interface ChronologyLink {
     from: string;
-    to: string;
+    to?: string;
     type: string;
+    people: string[];
+    /** An open link that's meant to stay open (so it isn't reported as unfinished). */
+    open?: boolean;
 }
 
 export interface ChronologyData {
@@ -156,13 +165,26 @@ export class ChronologyManifest {
         }
         const links: ChronologyLink[] = [];
         if (Array.isArray(obj.links)) {
+            const ids: Record<string, string[]> = {};
+            for (const [person, list] of Object.entries(timelines)) ids[person] = list.map(entryId);
             for (const l of obj.links) {
-                if (l && typeof l === 'object') {
-                    const { from, to, type } = l as Record<string, unknown>;
-                    if (typeof from === 'string' && typeof to === 'string') {
-                        links.push({ from, to, type: typeof type === 'string' ? type : '' });
-                    }
-                }
+                if (!l || typeof l !== 'object') continue;
+                const r = l as Record<string, unknown>;
+                if (typeof r.from !== 'string' || !r.from.trim()) continue;
+                const link: ChronologyLink = {
+                    from: r.from.trim(),
+                    type: typeof r.type === 'string' ? r.type : '',
+                    people: [],
+                };
+                if (typeof r.to === 'string' && r.to.trim()) link.to = r.to.trim();
+                // Links saved before they were per person apply to everyone who has their scenes.
+                link.people = Array.isArray(r.people)
+                    ? [...new Set(r.people.filter((x): x is string => typeof x === 'string'))]
+                    : defaultLinkPeople(link, ids);
+                if (r.open === true && !link.to) link.open = true;
+                // Keep any fields a later version added.
+                for (const [k, v] of Object.entries(r)) if (!(k in link) && !['to', 'open'].includes(k)) (link as unknown as Record<string, unknown>)[k] = v;
+                links.push(link);
             }
         }
         const dismissed: Record<string, string[]> = {};

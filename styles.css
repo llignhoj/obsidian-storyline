@@ -14500,7 +14500,17 @@ body.sl-focus-active-global.sl-focus-dim-text .markdown-source-view.mod-cm6 .cm-
 .sl-chrono-svg { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
 .sl-chrono-join { fill: none; stroke: var(--text-faint); stroke-width: 1.5; opacity: 0.7; }
 .sl-chrono-join.is-diagonal { stroke: var(--color-orange); opacity: 0.8; }
-.sl-chrono-bracket { fill: none; stroke: var(--interactive-accent); stroke-width: 2; pointer-events: stroke; }
+.sl-chrono-bracket { fill: none; stroke: var(--interactive-accent); stroke-width: 2; pointer-events: none; }
+.sl-chrono-bracket.is-open { stroke-dasharray: 4 3; }
+.sl-chrono-bracket.is-unfinished { stroke: var(--color-orange); stroke-dasharray: 4 3; }
+.sl-chrono-bracket-hit { fill: none; stroke: transparent; stroke-width: 9; pointer-events: stroke; cursor: pointer; }
+g:hover > .sl-chrono-bracket { stroke-width: 3; }
+.sl-chrono-linkbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 12px 8px; padding: 6px 10px; border: 1px solid var(--interactive-accent); border-radius: var(--radius-s); background: var(--background-secondary); font-size: var(--font-ui-small); }
+.sl-chrono-linkbar > span { flex: 1 1 auto; min-width: 0; }
+.sl-chrono-card.is-link-source { border-color: var(--interactive-accent); border-width: 2px; }
+.sl-chrono-card.is-link-target:hover { border-color: var(--interactive-accent); box-shadow: 0 0 0 2px var(--interactive-accent); }
+.sl-chrono-card.is-link-dim { opacity: 0.45; }
+.sl-chrono-type-input { width: 100%; }
 .sl-chrono-card { position: absolute; box-sizing: border-box; padding: 4px 8px; border-radius: var(--radius-s); border: 1.5px solid var(--background-modifier-border-hover); background: var(--background-primary); cursor: pointer; overflow: hidden; z-index: 1; }
 .sl-chrono-card:hover { border-color: var(--interactive-accent); }
 .sl-chrono-card.is-pov { background: var(--background-secondary-alt); border-color: var(--text-muted); }
