@@ -903,7 +903,7 @@ export class ChronologyView extends ItemView {
                 b.addEventListener('click', () => { void e.fix!(); });
             }
         }
-        for (const n of notes) this.renderCheckText(listEl.createDiv('sl-chrono-check'), n);
+        for (const n of notes) this.renderCheckText(listEl.createDiv('sl-chrono-check').createSpan(), n);
         if (!errors.length && !notes.length) listEl.createDiv({ cls: 'sl-chrono-check', text: 'Nothing to report.' });
     }
 
