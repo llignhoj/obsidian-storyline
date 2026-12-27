@@ -58,7 +58,7 @@ import { ExportModal } from './components/ExportModal';
 import { CodexExportModal } from './components/CodexExportModal';
 import { CommentComposerModal, createScribeCommentMarkup, findCommentSourceOffset } from './components/CommentsPanel';
 import { createCommentEditorExtension } from './services/CommentEditorExtension';
-import { createReviewAnchorExtension } from './services/ReviewAnchorExtension';
+import { createReviewAnchorExtension, patchClipboardWriteText } from './services/ReviewAnchorExtension';
 import { ReviewManager, REVIEWS_CHANGED_EVENT } from './services/ReviewManager';
 import { ReviewRequestModal, copyText } from './components/ReviewRequestModal';
 import { passLensLabel } from './models/Review';
@@ -174,6 +174,7 @@ export default class SceneCardsPlugin extends Plugin {
         }));
         // StoryLineReview: hide invisible review anchors in the editor
         this.registerEditorExtension(createReviewAnchorExtension());
+        this.register(patchClipboardWriteText());
         this.registerEditorExtension(createManualIndentExtension(() => ({
             paragraph: this.getManualIndentWidths().paragraph,
             inline: this.getManualIndentWidths().inline,
