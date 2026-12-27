@@ -14572,3 +14572,5 @@ g:hover > .sl-chrono-bracket { stroke-width: 3; }
    browser anchors scrolling on those cards, it "corrects" the scroll position
    after every swap and the view jumps. Never anchor on them. */
 .virtual-scroll-inner { overflow-anchor: none; }
+.sl-chrono-check-scene { color: var(--link-color); text-decoration: underline; text-decoration-color: var(--text-faint); cursor: pointer; }
+.sl-chrono-check-scene:hover { color: var(--link-color-hover); text-decoration-color: currentColor; }

@@ -38,6 +38,13 @@ export function sceneLabel(scene: Scene): string {
     return base.replace(/\.md$/i, '') || scene.title || 'Untitled scene';
 }
 
+interface CheckItem {
+    text: string;
+    fix?: () => Promise<void>;
+    /** Scene IDs named in the text, shown as links. */
+    scenes: string[];
+}
+
 export class ChronologyView extends ItemView {
     private data: ChronologyData | null = null;
     private scenesById = new Map<string, Scene>();
@@ -49,6 +56,8 @@ export class ChronologyView extends ItemView {
     private dragCleanup: (() => void) | null = null;
     /** Set while choosing the end scene of a link: clicks in that person's column finish it. */
     private linking: { person: string; from: string; finish?: number } | null = null;
+    /** While the checks are being built: scenes their text names. */
+    private namedScenes: Set<string> | null = null;
 
     constructor(leaf: WorkspaceLeaf, private plugin: SceneCardsPlugin, private sceneManager: SceneManager) {
         super(leaf);
@@ -146,7 +155,7 @@ export class ChronologyView extends ItemView {
     }
 
     private linkText(l: ChronologyLink): string {
-        const label = (id: string) => { const s = this.scenesById.get(id); return s ? sceneLabel(s) : id; };
+        const label = (id: string) => { const s = this.scenesById.get(id); if (s) this.namedScenes?.add(id); return s ? sceneLabel(s) : id; };
         return `${l.type || 'link'}: ${label(l.from)} → ${l.to ? label(l.to) : (l.open ? 'open' : 'unfinished')}`;
     }
 
@@ -795,38 +804,35 @@ export class ChronologyView extends ItemView {
 
     private renderChecks(head: HTMLElement, people: string[], rejected: { rule: PlaceRule; reason: string }[]): void {
         const data = this.data!;
-        const errors: { text: string; fix?: () => Promise<void> }[] = [];
-        const notes: string[] = [];
-        const label = (id: string) => { const s = this.scenesById.get(id); return s ? sceneLabel(s) : id; };
+        // Scenes named while building a check's text, so the row can link to them.
+        const named = new Set<string>();
+        this.namedScenes = named;
+        const take = () => { const ids = [...named]; named.clear(); return ids; };
+        const errors: CheckItem[] = [];
+        const notes: CheckItem[] = [];
+        const err = (text: string, fix?: () => Promise<void>) => errors.push({ text, fix, scenes: take() });
+        const note = (text: string) => notes.push({ text, scenes: take() });
+        const label = (id: string) => { const s = this.scenesById.get(id); if (s) named.add(id); return s ? sceneLabel(s) : id; };
 
         const missing = new Set<string>();
         for (const p of people) for (const id of this.ids(p)) if (!this.scenesById.has(id)) missing.add(id);
-        for (const id of missing) errors.push({
-            text: `No scene with id ${id} (deleted?).`,
-            fix: async () => {
+        for (const id of missing) err(`No scene with id ${id} (deleted?).`, async () => {
                 for (const p of people) data.timelines[p] = data.timelines[p].filter(e => entryId(e) !== id);
                 data.links = data.links.filter(l => l.from !== id && l.to !== id);
                 await this.save();
-            },
-        });
+            });
         for (const p of people) {
             const seen = new Set<string>();
             for (const id of this.ids(p)) {
-                if (seen.has(id)) errors.push({ text: `${label(id)} is in ${p}'s timeline twice.` });
+                if (seen.has(id)) err(`${label(id)} is in ${p}'s timeline twice.`);
                 seen.add(id);
             }
         }
         data.links.forEach((l, li) => {
             for (const id of [l.from, l.to]) {
-                if (id && !this.scenesById.has(id) && !missing.has(id)) errors.push({
-                    text: `A ${l.type || ''} link points at a missing scene ${id}.`,
-                    fix: async () => { data.links.splice(li, 1); await this.save(); },
-                });
+                if (id && !this.scenesById.has(id) && !missing.has(id)) err(`A ${l.type || ''} link points at a missing scene ${id}.`, async () => { data.links.splice(li, 1); await this.save(); });
             }
-            if (!l.people.length) errors.push({
-                text: `${this.linkText(l)} isn't shown for anyone.`,
-                fix: async () => { data.links.splice(li, 1); await this.save(); },
-            });
+            if (!l.people.length) err(`${this.linkText(l)} isn't shown for anyone.`, async () => { data.links.splice(li, 1); await this.save(); });
         });
         const direction = new Map<number, { forward: string[]; back: string[] }>();
         for (const p of people) {
@@ -840,52 +846,47 @@ export class ChronologyView extends ItemView {
             for (const pr of problems) {
                 const which = pr.kind === 'missing-start' ? pr.link.from : pr.link.to!;
                 if (missing.has(which)) continue;
-                errors.push({
-                    text: `${this.linkText(pr.link)} is shown for ${p}, but ${label(which)} isn't in ${p}'s timeline.`,
-                    fix: async () => {
+                err(`${this.linkText(pr.link)} is shown for ${p}, but ${label(which)} isn't in ${p}'s timeline.`, async () => {
                         const l = data.links[pr.linkIndex];
                         if (l) { l.people = l.people.filter(x => x !== p); if (!l.people.length) data.links.splice(pr.linkIndex, 1); }
                         await this.save();
-                    },
-                });
+                    });
             }
-            for (const sp of spans) if (sp.open && !sp.link.open) notes.push(`Unfinished in ${p}'s timeline: ${this.linkText(sp.link)} has no end scene.`);
-            for (const [a, b] of overlappingSpans(spans)) notes.push(`Overlap in ${p}'s timeline: ${this.linkText(a.link)} and ${this.linkText(b.link)}.`);
+            for (const sp of spans) if (sp.open && !sp.link.open) note(`Unfinished in ${p}'s timeline: ${this.linkText(sp.link)} has no end scene.`);
+            for (const [a, b] of overlappingSpans(spans)) note(`Overlap in ${p}'s timeline: ${this.linkText(a.link)} and ${this.linkText(b.link)}.`);
         }
         for (const [li, d] of direction) {
             if (d.forward.length && d.back.length) {
-                notes.push(`Opposite orders: ${d.forward.join(', ')} and ${d.back.join(', ')} live the two ends of ${this.linkText(data.links[li])} the other way round.`);
+                note(`Opposite orders: ${d.forward.join(', ')} and ${d.back.join(', ')} live the two ends of ${this.linkText(data.links[li])} the other way round.`);
             }
         }
 
         for (const { rule, reason } of rejected) {
-            errors.push({
-                text: `Can't place ${label(rule.scene)} in ${rule.person}'s timeline: ${REL_LABEL[rule.rel].toLowerCase()} ${rule.otherPerson} · ${label(rule.otherScene)}, because ${reason}.`,
-                fix: () => this.setPlace(rule.person, rule.scene, ps => ps.filter(p => !(p.rel === rule.rel && p.person === rule.otherPerson && p.scene === rule.otherScene))),
-            });
+            err(`Can't place ${label(rule.scene)} in ${rule.person}'s timeline: ${REL_LABEL[rule.rel].toLowerCase()} ${rule.otherPerson} · ${label(rule.otherScene)}, because ${reason}.`, () => this.setPlace(rule.person, rule.scene, ps => ps.filter(p => !(p.rel === rule.rel && p.person === rule.otherPerson && p.scene === rule.otherScene))));
         }
         for (let a = 0; a < people.length; a++) {
             for (let b = a + 1; b < people.length; b++) {
                 const pairs = orderCrossings(this.ids(people[a]), this.ids(people[b]));
-                if (pairs.length) notes.push(`Crossing: ${people[a]} and ${people[b]} live ${pairs.length} pair${pairs.length === 1 ? '' : 's'} of shared scenes in opposite orders, e.g. ${label(pairs[0][0])} / ${label(pairs[0][1])}.`);
+                if (pairs.length) note(`Crossing: ${people[a]} and ${people[b]} live ${pairs.length} pair${pairs.length === 1 ? '' : 's'} of shared scenes in opposite orders, e.g. ${label(pairs[0][0])} / ${label(pairs[0][1])}.`);
             }
         }
         for (const p of people) {
             for (const id of this.ids(p)) {
                 const s = this.scenesById.get(id);
-                if (s && !this.hasCharacter(s, p)) notes.push(`${p} isn't in the characters of ${label(id)}.`);
+                if (s && !this.hasCharacter(s, p)) note(`${p} isn't in the characters of ${label(id)}.`);
             }
         }
         const placed = new Set(people.flatMap(p => this.ids(p)));
         const ordered = orderedScenes(this.sceneManager).filter(s => s.id && !s.corkboardNote);
         const unplaced = ordered.filter(s => !placed.has(s.id!));
-        if (unplaced.length) notes.push(`In no one's timeline (${unplaced.length}): ${unplaced.map(sceneLabel).join(', ')}.`);
+        if (unplaced.length) note(`In no one's timeline (${unplaced.length}): ${unplaced.map(s => label(s.id!)).join(', ')}.`);
         const longest = people.slice().sort((x, y) => this.ids(y).length - this.ids(x).length)[0];
         if (longest) {
             const off = outOfOrder(this.ids(longest), ordered.map(s => s.id!));
-            if (off.length) notes.push(`${longest} vs reading order: ${off.map(label).join(', ')} ${off.length === 1 ? 'is' : 'are'} out of reading order.`);
+            if (off.length) note(`${longest} vs reading order: ${off.map(label).join(', ')} ${off.length === 1 ? 'is' : 'are'} out of reading order.`);
         }
 
+        this.namedScenes = null;
         const box = head.createDiv('sl-chrono-checks');
         const summary = box.createEl('button', {
             cls: `sl-chrono-checks-summary${errors.length ? ' has-errors' : ''}`,
@@ -894,16 +895,36 @@ export class ChronologyView extends ItemView {
         summary.addEventListener('click', () => { this.checksOpen = !this.checksOpen; this.render(); });
         if (!this.checksOpen) return;
         const listEl = box.createDiv('sl-chrono-checks-list');
-        for (const err of errors) {
+        for (const e of errors) {
             const row = listEl.createDiv('sl-chrono-check is-error');
-            row.createSpan({ text: err.text });
-            if (err.fix) {
+            this.renderCheckText(row.createSpan(), e);
+            if (e.fix) {
                 const b = row.createEl('button', { cls: 'sl-chrono-btn', text: 'Remove' });
-                b.addEventListener('click', () => { void err.fix!(); });
+                b.addEventListener('click', () => { void e.fix!(); });
             }
         }
-        for (const n of notes) listEl.createDiv({ cls: 'sl-chrono-check', text: n });
+        for (const n of notes) this.renderCheckText(listEl.createDiv('sl-chrono-check'), n);
         if (!errors.length && !notes.length) listEl.createDiv({ cls: 'sl-chrono-check', text: 'Nothing to report.' });
+    }
+
+    /** The check's text, with each scene it names as a link that opens the scene. */
+    private renderCheckText(el: HTMLElement, item: CheckItem): void {
+        const byLabel = new Map<string, Scene>();
+        for (const id of item.scenes) { const s = this.scenesById.get(id); if (s) byLabel.set(sceneLabel(s), s); }
+        if (!byLabel.size) { el.setText(item.text); return; }
+        const labels = [...byLabel.keys()].sort((x, y) => y.length - x.length)
+            .map(l => l.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+        for (const part of item.text.split(new RegExp(`(${labels.join('|')})`))) {
+            const scene = byLabel.get(part);
+            if (!scene) { if (part) el.appendText(part); continue; }
+            const a = el.createEl('a', { cls: 'sl-chrono-check-scene', text: part, href: '#' });
+            setTooltip(a, `Open ${part}`);
+            a.addEventListener('click', (e) => {
+                e.preventDefault();
+                const file = this.app.vault.getAbstractFileByPath(scene.filePath);
+                if (file instanceof TFile) void this.app.workspace.getLeaf(e.metaKey || e.ctrlKey ? 'split' : 'tab').openFile(file);
+            });
+        }
     }
 
     // ── Pickers ────────────────────────────────────────
