@@ -43,6 +43,8 @@ export interface ChronologyData {
     links: ChronologyLink[];
     /** Suggestions the user dismissed, per person (scene IDs). */
     dismissed?: Record<string, string[]>;
+    /** Check notes the user dismissed, by noteKey (the note's text with scene names as IDs). */
+    dismissedNotes?: string[];
     [key: string]: unknown;
 }
 
@@ -202,6 +204,7 @@ export class ChronologyManifest {
     async save(data: ChronologyData): Promise<void> {
         const out: ChronologyData = { ...data };
         if (out.dismissed && Object.values(out.dismissed).every(l => l.length === 0)) delete out.dismissed;
+        if (Array.isArray(out.dismissedNotes) && out.dismissedNotes.length === 0) delete out.dismissedNotes;
         const content = JSON.stringify(out, null, 2) + '\n';
         this.data = data;
         if (content === this.lastWritten) return;

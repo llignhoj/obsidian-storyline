@@ -51,6 +51,7 @@ export class ChronologyView extends ItemView {
     private openTrays = new Set<string>();
     private unplacedOpen = false;
     private checksOpen = false;
+    private showDismissed = false;
     /** Set while a card or suggestion is being dragged: the columns open up drop slots. */
     private dragging: DragPayload | null = null;
     private dragCleanup: (() => void) | null = null;
@@ -887,10 +888,14 @@ export class ChronologyView extends ItemView {
         }
 
         this.namedScenes = null;
+        const dismissedKeys = new Set(Array.isArray(data.dismissedNotes) ? data.dismissedNotes : []);
+        const shown = notes.filter(n => !dismissedKeys.has(this.noteKey(n)));
+        const hidden = notes.filter(n => dismissedKeys.has(this.noteKey(n)));
         const box = head.createDiv('sl-chrono-checks');
         const summary = box.createEl('button', {
             cls: `sl-chrono-checks-summary${errors.length ? ' has-errors' : ''}`,
-            text: `${errors.length} error${errors.length === 1 ? '' : 's'} · ${notes.length} note${notes.length === 1 ? '' : 's'}`,
+            text: `${errors.length} error${errors.length === 1 ? '' : 's'} · ${shown.length} note${shown.length === 1 ? '' : 's'}`
+                + (hidden.length ? ` · ${hidden.length} dismissed` : ''),
         });
         summary.addEventListener('click', () => { this.checksOpen = !this.checksOpen; this.render(); });
         if (!this.checksOpen) return;
@@ -903,8 +908,50 @@ export class ChronologyView extends ItemView {
                 b.addEventListener('click', () => { void e.fix!(); });
             }
         }
-        for (const n of notes) this.renderCheckText(listEl.createDiv('sl-chrono-check').createSpan(), n);
-        if (!errors.length && !notes.length) listEl.createDiv({ cls: 'sl-chrono-check', text: 'Nothing to report.' });
+        const setDismissed = async (n: CheckItem, dismiss: boolean) => {
+            const key = this.noteKey(n);
+            const list = (Array.isArray(data.dismissedNotes) ? data.dismissedNotes : []).filter(k => k !== key);
+            if (dismiss) list.push(key);
+            data.dismissedNotes = list;
+            await this.save();
+        };
+        for (const n of shown) {
+            const row = listEl.createDiv('sl-chrono-check');
+            this.renderCheckText(row.createSpan(), n);
+            const b = row.createEl('button', { cls: 'sl-chrono-check-dismiss' });
+            setIcon(b, 'x');
+            setTooltip(b, 'Dismiss: it\'s intended. It comes back if the situation changes.');
+            b.addEventListener('click', () => { void setDismissed(n, true); });
+        }
+        if (hidden.length) {
+            const toggle = listEl.createEl('button', {
+                cls: 'sl-chrono-check-toggle',
+                text: this.showDismissed ? `Hide ${hidden.length} dismissed` : `Show ${hidden.length} dismissed`,
+            });
+            toggle.addEventListener('click', () => { this.showDismissed = !this.showDismissed; this.render(); });
+            if (this.showDismissed) {
+                for (const n of hidden) {
+                    const row = listEl.createDiv('sl-chrono-check is-dismissed');
+                    this.renderCheckText(row.createSpan(), n);
+                    const b = row.createEl('button', { cls: 'sl-chrono-btn', text: 'Restore' });
+                    b.addEventListener('click', () => { void setDismissed(n, false); });
+                }
+            }
+        }
+        if (!errors.length && !shown.length) listEl.createDiv({ cls: 'sl-chrono-check', text: hidden.length ? 'Nothing else to report.' : 'Nothing to report.' });
+    }
+
+    /**
+     * A note's identity for dismissing: its text with scene names swapped for
+     * scene IDs, so renaming a scene keeps it dismissed but any change in what
+     * the note says (e.g. a crossing count) brings it back.
+     */
+    private noteKey(n: CheckItem): string {
+        let key = n.text;
+        const pairs = n.scenes.map(id => { const s = this.scenesById.get(id); return [s ? sceneLabel(s) : id, id] as const; })
+            .sort((a, b) => b[0].length - a[0].length);
+        for (const [label, id] of pairs) key = key.split(label).join(`{${id}}`);
+        return key;
     }
 
     /** The check's text, with each scene it names as a link that opens the scene. */

@@ -14574,3 +14574,9 @@ g:hover > .sl-chrono-bracket { stroke-width: 3; }
 .virtual-scroll-inner { overflow-anchor: none; }
 .sl-chrono-check-scene { color: var(--link-color); text-decoration: underline; text-decoration-color: var(--text-faint); cursor: pointer; }
 .sl-chrono-check-scene:hover { color: var(--link-color-hover); text-decoration-color: currentColor; }
+.sl-chrono-check-dismiss { flex: 0 0 auto; padding: 2px; height: auto; background: transparent; box-shadow: none; color: var(--text-faint); opacity: 0; }
+.sl-chrono-check:hover .sl-chrono-check-dismiss { opacity: 1; }
+.sl-chrono-check-dismiss:hover { color: var(--text-normal); }
+.sl-chrono-check-dismiss svg { width: 12px; height: 12px; }
+.sl-chrono-check-toggle { margin: 4px 0; font-size: var(--font-ui-smaller); background: transparent; box-shadow: none; color: var(--text-muted); padding: 0; height: auto; }
+.sl-chrono-check.is-dismissed { opacity: 0.6; }
