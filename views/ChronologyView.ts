@@ -51,6 +51,8 @@ interface ChronoEntity {
 
 /** Horizontal step between nested link brackets. */
 const TRACK_W = 7;
+/** Prefix for the placeholder rows that stand in for a collapsed run of scenes. */
+const STUB = '\u0000stub:';
 
 interface DragPayload { id: string; person?: string; from: 'card' | 'tray' }
 
@@ -78,6 +80,10 @@ export class ChronologyView extends ItemView {
     private unplacedOpen = false;
     private checksOpen = false;
     private showDismissed = false;
+    /** Collapsed runs the user has opened in Connections only, as `${person}\u0000${first hidden id}`. */
+    private expandedRuns = new Set<string>();
+    /** Per column: the scene IDs inside each placeholder row, for its label and tooltip. */
+    private stubRuns = new Map<string, string[]>();
     /** Set while a card or suggestion is being dragged: the columns open up drop slots. */
     private dragging: DragPayload | null = null;
     private dragCleanup: (() => void) | null = null;
@@ -331,6 +337,76 @@ export class ChronologyView extends ItemView {
         this.render();
     }
 
+    private connectionsKey(): string {
+        return `storyline-chronology-connections:${this.sceneManager.activeProject?.filePath ?? ''}`;
+    }
+
+    /** Connections only: show just the scenes that connect to something, collapse the rest. Remembered per project on this device. */
+    private get connectionsOnly(): boolean {
+        return this.app.loadLocalStorage(this.connectionsKey()) === true;
+    }
+
+    private setConnectionsOnly(on: boolean): void {
+        this.app.saveLocalStorage(this.connectionsKey(), on);
+        this.expandedRuns.clear();
+        this.render();
+    }
+
+    /**
+     * The IDs each visible column shows. Normally the whole list. In
+     * Connections only, a scene stays if it's shared with another visible
+     * column, is the end of a link shown for this person, is a beat, or has
+     * (or is the target of) a placement rule; each run of the others becomes
+     * one placeholder ID, unless the user has opened it.
+     */
+    private displayIds(visible: string[]): Map<string, string[]> {
+        const out = new Map<string, string[]>();
+        this.stubRuns.clear();
+        if (!this.connectionsOnly || !this.data) {
+            for (const p of visible) out.set(p, this.ids(p));
+            return out;
+        }
+        const owners = new Map<string, Set<string>>();
+        for (const p of visible) for (const id of this.ids(p)) (owners.get(id) ?? owners.set(id, new Set()).get(id)!).add(p);
+        const linkEnds = new Set<string>();
+        for (const l of this.data.links) for (const p of l.people) { linkEnds.add(`${p}\u0000${l.from}`); if (l.to) linkEnds.add(`${p}\u0000${l.to}`); }
+        const ruled = new Set<string>();
+        for (const r of this.rules()) { ruled.add(`${r.person}\u0000${r.scene}`); ruled.add(`${r.otherPerson}\u0000${r.otherScene}`); }
+        for (const p of visible) {
+            const shown: string[] = [];
+            let run: string[] = [];
+            const flush = () => {
+                if (!run.length) return;
+                const key = `${p}\u0000${run[0]}`;
+                if (this.expandedRuns.has(key)) shown.push(...run);
+                else { const stub = `${STUB}${key}`; shown.push(stub); this.stubRuns.set(stub, run); }
+                run = [];
+            };
+            for (const id of this.ids(p)) {
+                const scene = this.scenesById.get(id);
+                const keep = (owners.get(id)?.size ?? 0) > 1 || linkEnds.has(`${p}\u0000${id}`)
+                    || ruled.has(`${p}\u0000${id}`) || (!!scene && !!this.sceneKind(scene));
+                if (keep) { flush(); shown.push(id); } else run.push(id);
+            }
+            flush();
+            out.set(p, shown);
+        }
+        return out;
+    }
+
+    private renderStub(canvas: HTMLElement, stub: string, x: number, y: number): void {
+        const ids = this.stubRuns.get(stub) ?? [];
+        const el = canvas.createDiv('sl-chrono-stub');
+        el.style.left = `${x}px`;
+        el.style.top = `${y}px`;
+        el.style.width = `${COL_W}px`;
+        el.style.height = `${CARD_H}px`;
+        el.createSpan({ text: `· ${ids.length} scene${ids.length === 1 ? '' : 's'} ·` });
+        const names = ids.map(id => { const sc = this.scenesById.get(id); return sc ? sceneLabel(sc) : id; });
+        setTooltip(el, `${names.slice(0, 12).join('\n')}${names.length > 12 ? `\n… and ${names.length - 12} more` : ''}\n\nClick to show them.`);
+        el.addEventListener('click', () => { this.expandedRuns.add(stub.slice(STUB.length)); this.render(); });
+    }
+
     private showPeopleMenu(e: MouseEvent, people: string[]): void {
         const hidden = this.getHidden();
         const menu = new Menu();
@@ -459,6 +535,13 @@ export class ChronologyView extends ItemView {
             setTooltip(peopleBtn, 'Show or hide people');
             peopleBtn.addEventListener('click', (e) => this.showPeopleMenu(e, people));
         }
+        const connBtn = head.createEl('button', { cls: `sl-chrono-btn${this.connectionsOnly ? ' is-open' : ''}` });
+        setIcon(connBtn.createSpan({ cls: 'sl-chrono-btn-icon' }), 'spline');
+        connBtn.createSpan({ text: 'Connections only' });
+        setTooltip(connBtn, this.connectionsOnly
+            ? 'Showing only scenes that connect to something. Click to show every scene.'
+            : 'Show only shared scenes, link ends, beats and placed scenes; collapse the rest.');
+        connBtn.addEventListener('click', () => this.setConnectionsOnly(!this.connectionsOnly));
         const unplaced = this.unplaced();
         const unplacedBtn = head.createEl('button', { cls: `sl-chrono-btn${this.unplacedOpen ? ' is-open' : ''}` });
         setIcon(unplacedBtn.createSpan({ cls: 'sl-chrono-btn-icon' }), 'inbox');
@@ -466,8 +549,10 @@ export class ChronologyView extends ItemView {
         setTooltip(unplacedBtn, 'Scenes in no one\'s timeline');
         unplacedBtn.addEventListener('click', () => { this.unplacedOpen = !this.unplacedOpen; this.render(); });
 
-        const rules = this.rules().filter(r => !hidden.has(r.person) && !hidden.has(r.otherPerson));
-        const layout = layoutChronology(visible.map(p => ({ person: p, ids: this.ids(p) })), rules);
+        const shownIds = this.displayIds(visible);
+        const rules = this.rules().filter(r => !hidden.has(r.person) && !hidden.has(r.otherPerson)
+            && (shownIds.get(r.person)?.includes(r.scene) ?? false) && (shownIds.get(r.otherPerson)?.includes(r.otherScene) ?? false));
+        const layout = layoutChronology(visible.map(p => ({ person: p, ids: shownIds.get(p) ?? [] })), rules);
         this.renderChecks(head, people, layout.rejected);
         if (this.linking) {
             const l = this.linking;
@@ -584,9 +669,10 @@ export class ChronologyView extends ItemView {
         const rowOf = new Map<string, number>(); // `${person}\u0000${id}` -> row
         for (const cell of layout.cells) rowOf.set(`${cell.person}\u0000${cell.id}`, cell.row);
         layout.columns.forEach((person, c) => {
-            const cellRows = layout.cells.filter(x => x.person === person).sort((a, b) => a.index - b.index).map(x => x.row);
+            const rowById = new Map(layout.cells.filter(x => x.person === person).map(x => [x.id, x.row] as const));
+            const ids = this.ids(person);
             for (const sp of spansByPerson.get(person) ?? []) {
-                const r0 = cellRows[sp.start], r1 = cellRows[sp.end];
+                const r0 = rowById.get(ids[sp.start]), r1 = rowById.get(ids[sp.end]);
                 if (r0 === undefined || r1 === undefined) continue;
                 const yTop = rowY(r0) + CARD_H / 2;
                 const yBot = sp.open ? rowY(r1) + CARD_H + 10 : rowY(r1) + CARD_H / 2;
@@ -614,7 +700,7 @@ export class ChronologyView extends ItemView {
             const list = this.data!.timelines[person];
             const cells = layout.cells.filter(x => x.person === person).sort((a, b) => a.index - b.index);
             // Gap before each card and one after the last.
-            const gapRows: { row: number; index: number }[] = cells.map((cell, k) => ({
+            const gapRows: { row: number; index: number }[] = cells.filter(cell => !cell.id.startsWith(STUB)).map((cell, k) => ({
                 row: cell.row, index: this.indexInList(list, cell.id, k),
             }));
             const last = cells.length ? cells[cells.length - 1].row + 1 : 0;
@@ -648,11 +734,12 @@ export class ChronologyView extends ItemView {
                         : 0;
                     this.renderSlot(canvas, person, index, colX(c), rowY(r));
                 }
-            } else {
+            } else if (!this.connectionsOnly) {
                 for (const g of gapRows) this.renderGap(canvas, person, g.index, colX(c), rowY(g.row) - (ROW_H - CARD_H) / 2 - 1);
             }
 
             for (const cell of cells) {
+                if (cell.id.startsWith(STUB)) { this.renderStub(canvas, cell.id, colX(c), rowY(cell.row)); continue; }
                 const listIndex = this.indexInList(list, cell.id, cell.index);
                 this.renderCard(canvas, person, list[listIndex], listIndex, colX(c), rowY(cell.row));
             }
@@ -768,7 +855,9 @@ export class ChronologyView extends ItemView {
         setTooltip(remove, `Remove from ${person}'s timeline (the scene itself is kept)`);
         remove.addEventListener('click', (e) => { e.stopPropagation(); void this.removeAt(person, index); });
 
-        card.draggable = true;
+        // Reordering needs every card in place, so dragging is off in Connections only.
+        card.draggable = !this.connectionsOnly;
+        if (this.connectionsOnly) grip.hide();
         card.addEventListener('dragstart', (e) => this.startDrag(e, { id, person, from: 'card' }));
         this.makeDropTarget(card, person, index, true);
         card.addEventListener('contextmenu', (e) => {

@@ -40,6 +40,7 @@ A **Chronology** tab beside Plotlines: each person's own order of events, side b
 - **Editing:** add scenes with the **+** in a column header, between cards, or by the command **Add current scene to a timeline…**. The **+** between cards offers **Existing scene…**, **New scene…** or **New beat…** (an inactive scene with a kind, no POV), each with a title and synopsis, and opens the new note beside the view; a new one takes its act and chapter from the neighbouring card and records the column's character (`characters`) or Codex entry (`codexLinks`); drag to reorder; while dragging, empty rows show drop slots and nothing moves; remove with the **×** on a card.
 - **Suggestions** per column (scenes that list the person in `characters` or as POV but aren't placed yet) and an **Unplaced** list of scenes in no one's timeline.
 - **People** menu to hide columns (remembered per project on this device).
+- **Connections only:** a toolbar toggle that keeps just the cards that connect to something (scenes shared with another visible column, link ends, beats and scenes with placement rules) and collapses each run of the rest into a dashed **· N scenes ·** stub. Click a stub to open it. Dragging and the **+** between cards are off while it's on. Remembered per project on this device.
 - **Links:** join two scenes in a person's column, e.g. the two edits of a revision. Each link lists the people it applies to and is drawn in each of their columns using *their* order. Nested and overlapping links get their own tracks; a link with no end scene stays open to the bottom of the column. Right-click a card → **Start link here…**, then click the end card (or **Leave open**); click a bracket to edit or delete it.
 - **Checks:** missing scenes, duplicates, broken links, links shown for someone whose timeline lacks their scenes, and contradicted rules as errors; crossings, opposite-order links, overlapping or unfinished links, `characters` gaps, unplaced scenes and differences from reading order as notes. Scene names in the checks open the scene.
 - Off-page events are ordinary scenes marked `inactive: true` and `offpage: true` (a custom property), shown with a dashed outline.
@@ -66,6 +67,7 @@ Each column is one person's order of events, read top to bottom. Rows line up ac
 | **Orange dashed bracket** | An unfinished link: no end scene yet. |
 | **Lightbulb count in a header** | Suggestions: scenes that name this person in `characters` or as POV but aren't in their timeline. |
 | **+ between cards** | Hover to add a scene at that point. |
+| **Dashed "· N scenes ·" stub** | Connections only is on: N scenes in a row that connect to nothing are folded up. Hover for their titles; click to open the run. |
 
 Inactive scenes that aren't marked `offpage` look like ordinary cards; they only appear if someone's timeline includes them.
 
