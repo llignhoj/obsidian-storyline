@@ -43,6 +43,8 @@ A **Chronology** tab beside Plotlines: each person's own order of events, side b
 - **Links:** join two scenes in a person's column, e.g. the two edits of a revision. Each link lists the people it applies to and is drawn in each of their columns using *their* order. Nested and overlapping links get their own tracks; a link with no end scene stays open to the bottom of the column. Right-click a card → **Start link here…**, then click the end card (or **Leave open**); click a bracket to edit or delete it.
 - **Checks:** missing scenes, duplicates, broken links, links shown for someone whose timeline lacks their scenes, and contradicted rules as errors; crossings, opposite-order links, overlapping or unfinished links, `characters` gaps, unplaced scenes and differences from reading order as notes. Scene names in the checks open the scene.
 - Off-page events are ordinary scenes marked `inactive: true` and `offpage: true` (a custom property), shown with a dashed outline.
+- **Beats:** inactive scenes with a `kind` property render as rounded, coloured cards with an icon: `reveal` (a truth someone learns), `outcome` (a change in the world), `handoff` (something changing hands), `offpage`, or any other word (shown with its name). On a reveal, `payoff_scenes` is where the reader learns it and `setup_scenes` what foreshadows it; the checks note reveals with no payoff and setups that come after it.
+- **Columns for anything in the Codex:** items, organisations and places can have a column too, with their own lived order. An item's column is its provenance; a handoff beat shared with a person's column is the handover. Suggestions for these columns are scenes that link to the entry's note.
 
 #### Reading the chronology view
 
@@ -53,6 +55,7 @@ Each column is one person's order of events, read top to bottom. Rows line up ac
 | **Darker card** | The scene's `pov` is this column's person: their version is the one on the page. |
 | **Light card** | The scene is in this person's timeline, but told from someone else's POV (or none). |
 | **Dashed outline, italic title** | Off the page: the scene has `offpage: true`. |
+| **Rounded, coloured card with an icon** | A beat: `kind` is reveal (purple, eye), outcome (green, flag), handoff (blue, arrows) or something else (yellow, tag). |
 | **Italic subtitle** | A note for this person on this scene, shown instead of the synopsis. |
 | **Red card, "Missing scene"** | The ID in `chronology.json` has no scene (deleted). The checks offer to remove it. |
 | **Pin icon** | The card has a placement rule (*happened before / after / together with* a scene in another column). Hover for the rule. |

@@ -23,6 +23,20 @@ const ROW_H = 58;
 const CARD_H = 46;
 const PAD = 16;
 const DRAG_MIME = 'application/x-storyline-chronology';
+/** Icons for the beat kinds the view knows; any other `kind` gets a tag. */
+const KIND_ICONS: Record<string, string> = { offpage: 'eye-off', reveal: 'eye', outcome: 'flag', handoff: 'arrow-right-left' };
+/** Fallback icons for columns that aren't characters, by Codex category. */
+const ENTITY_ICONS: Record<string, string> = { items: 'package', organizations: 'building-2', location: 'map-pin', lore: 'book-open', systems: 'cog', culture: 'globe' };
+
+/** Something that can have a column: a character, a Codex entry or a location. */
+interface ChronoEntity {
+    name: string;
+    /** 'character', 'location', or the Codex category (items, organizations, …). */
+    category: string;
+    image?: string;
+    filePath?: string;
+}
+
 /** Horizontal step between nested link brackets. */
 const TRACK_W = 7;
 
@@ -94,7 +108,25 @@ export class ChronologyView extends ItemView {
 
     private isOffpage(scene: Scene): boolean {
         const fm = this.app.metadataCache.getCache(scene.filePath)?.frontmatter as Record<string, unknown> | undefined;
-        return fm?.offpage === true || fm?.offpage === 'true';
+        return fm?.offpage === true || fm?.offpage === 'true' || this.sceneKind(scene) === 'offpage';
+    }
+
+    /** The scene's `kind` (offpage, reveal, outcome, handoff or anything else), lower-cased; `offpage: true` counts as offpage. */
+    private sceneKind(scene: Scene): string | undefined {
+        const fm: Record<string, unknown> | undefined = this.app.metadataCache.getCache(scene.filePath)?.frontmatter;
+        const kind = typeof fm?.kind === 'string' ? fm.kind.trim().toLowerCase() : '';
+        if (kind) return kind;
+        return fm?.offpage === true || fm?.offpage === 'true' ? 'offpage' : undefined;
+    }
+
+    /** A scene named in setup_scenes / payoff_scenes, which StoryLine stores by title (sometimes as a link). */
+    private sceneByRef(ref: string): Scene | undefined {
+        const name = ref.replace(/^\[\[|\]\]$/g, '').split('|')[0].split('#')[0].trim();
+        const base = name.split('/').pop()!.replace(/\.md$/, '');
+        for (const s of this.scenesById.values()) {
+            if (s.title === name || s.title === base || s.filePath.split('/').pop()!.replace(/\.md$/, '') === base) return s;
+        }
+        return undefined;
     }
 
     private async save(): Promise<void> {
@@ -228,12 +260,39 @@ export class ChronologyView extends ItemView {
 
     /** A character name as StoryLine knows it, so aliases match the column name. */
     private canonical(name: string): string {
-        return this.plugin.characterManager?.findByName(name)?.name ?? name;
+        const clean = name.replace(/^\[\[|\]\]$/g, '').split('|')[0].split('/').pop()!.trim();
+        return this.entity(clean)?.name ?? this.plugin.characterManager?.findByName(name)?.name ?? clean;
+    }
+
+    /** Resolve a column name: characters first, then Codex entries (by name or alias), then locations. */
+    private entity(name: string): ChronoEntity | undefined {
+        const char = this.plugin.characterManager?.findByName(name);
+        if (char) return { name: char.name, category: 'character', image: char.image, filePath: char.filePath };
+        const lower = name.toLowerCase();
+        for (const e of this.plugin.codexManager?.getAllEntries() ?? []) {
+            const aliases: unknown[] = Array.isArray(e.aliases) ? e.aliases : [];
+            if (e.name.toLowerCase() === lower || aliases.some(x => typeof x === 'string' && x.toLowerCase() === lower)) {
+                return { name: e.name, category: e.type, image: e.image, filePath: e.filePath };
+            }
+        }
+        for (const l of this.plugin.locationManager?.getAllLocations() ?? []) {
+            if (l.name.toLowerCase() === lower) return { name: l.name, category: 'location', image: l.image, filePath: l.filePath };
+        }
+        return undefined;
+    }
+
+    private isCharacterColumn(person: string): boolean {
+        const e = this.entity(person);
+        return !e || e.category === 'character';
     }
 
     private hasCharacter(scene: Scene, person: string): boolean {
         const target = this.canonical(person);
-        return (scene.characters ?? []).some(c => this.canonical(c) === target);
+        if ((scene.characters ?? []).some(c => this.canonical(c) === target)) return true;
+        // Items, organisations and places: the scene links to their note.
+        if (this.isCharacterColumn(person)) return false;
+        const fp = this.entity(person)?.filePath;
+        return !!fp && !!this.app.metadataCache.resolvedLinks[scene.filePath]?.[fp];
     }
 
     // ── Hidden people (a view setting, kept per project in local storage) ──
@@ -368,7 +427,8 @@ export class ChronologyView extends ItemView {
         const head = container.createDiv('sl-chrono-head');
         const addPerson = head.createEl('button', { cls: 'sl-chrono-btn' });
         setIcon(addPerson.createSpan({ cls: 'sl-chrono-btn-icon' }), 'user-plus');
-        addPerson.createSpan({ text: 'Add person' });
+        addPerson.createSpan({ text: 'Add column' });
+        setTooltip(addPerson, 'Add a character, item, organisation or place');
         addPerson.addEventListener('click', () => this.pickPerson());
         const hidden = this.getHidden();
         const visible = people.filter(p => !hidden.has(p));
@@ -600,10 +660,13 @@ export class ChronologyView extends ItemView {
 
     /** Codex portrait for a column header, or the person's initials when there isn't one. */
     private renderAvatar(parent: HTMLElement, person: string): void {
-        const char = this.plugin.characterManager?.findByName(person);
+        const char = this.entity(person);
         const el = parent.createDiv('sl-chrono-avatar');
+        if (char && char.category !== 'character') el.addClass('is-thing');
         const initials = () => {
             el.empty();
+            const icon = char ? ENTITY_ICONS[char.category] : undefined;
+            if (icon) { el.addClass('is-icon'); setIcon(el, icon); return; }
             el.addClass('is-initials');
             el.setText(person.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]?.toUpperCase() ?? '').join(''));
         };
@@ -616,7 +679,7 @@ export class ChronologyView extends ItemView {
         }
         if (char?.filePath) {
             el.addClass('is-link');
-            setTooltip(el, `Open ${char.name} in the Codex`);
+            setTooltip(el, `Open ${char.name}${char.category === 'character' ? ' in the Codex' : ` (${char.category})`}`);
             el.addEventListener('click', () => {
                 const file = this.app.vault.getAbstractFileByPath(char.filePath);
                 if (file instanceof TFile) void this.app.workspace.getLeaf('tab').openFile(file);
@@ -641,9 +704,17 @@ export class ChronologyView extends ItemView {
             if (scene.pov && this.canonical(scene.pov) === this.canonical(person)) card.addClass('is-pov');
             if (this.isOffpage(scene)) card.addClass('is-offpage');
             if (scene.inactive) card.addClass('is-inactive');
-            card.createDiv({ cls: 'sl-chrono-card-title', text: sceneLabel(scene) });
+            const kind = this.sceneKind(scene);
+            const titleEl = card.createDiv({ cls: 'sl-chrono-card-title' });
+            if (kind) {
+                card.addClass('is-beat', `is-kind-${KIND_ICONS[kind] ? kind : 'other'}`);
+                const k = titleEl.createSpan({ cls: 'sl-chrono-kind' });
+                setIcon(k, KIND_ICONS[kind] ?? 'tag');
+                if (!KIND_ICONS[kind]) titleEl.createSpan({ cls: 'sl-chrono-kind-label', text: kind });
+            }
+            titleEl.appendText(sceneLabel(scene));
             card.createDiv({ cls: 'sl-chrono-card-sub', text: plainText(note ?? scene.synopsis) });
-            const tip = [plainText(scene.synopsis), note ? `${person}: ${note}` : '', scene.pov ? `POV: ${scene.pov}` : '']
+            const tip = [kind ? `${kind[0].toUpperCase()}${kind.slice(1)}` : '', plainText(scene.synopsis), note ? `${person}: ${note}` : '', scene.pov ? `POV: ${scene.pov}` : '']
                 .filter(Boolean).join('\n\n');
             if (tip) setTooltip(card, tip, { placement: 'right' });
             card.addEventListener('click', (e) => {
@@ -874,9 +945,30 @@ export class ChronologyView extends ItemView {
         for (const p of people) {
             for (const id of this.ids(p)) {
                 const s = this.scenesById.get(id);
-                if (s && !this.hasCharacter(s, p)) note(`${p} isn't in the characters of ${label(id)}.`);
+                if (!s || this.hasCharacter(s, p)) continue;
+                if (this.isCharacterColumn(p)) note(`${p} isn't in the characters of ${label(id)}.`);
+                else note(`${label(id)} doesn't link to ${p}.`);
             }
         }
+        // Reveals: where the reader learns it (payoff_scenes) and what sets it up (setup_scenes).
+        const readingPos = new Map(orderedScenes(this.sceneManager).map((s, i) => [s.id, i] as const));
+        const revealIds = new Set(people.flatMap(p => this.ids(p)).filter(id => {
+            const s = this.scenesById.get(id); return !!s && this.sceneKind(s) === 'reveal';
+        }));
+        for (const id of revealIds) {
+            const r = this.scenesById.get(id)!;
+            const payoffs = (r.payoff_scenes ?? []).map(ref => ({ ref, s: this.sceneByRef(ref) }));
+            const setups = (r.setup_scenes ?? []).map(ref => ({ ref, s: this.sceneByRef(ref) }));
+            for (const x of [...payoffs, ...setups]) if (!x.s) note(`Reveal ${label(id)} names "${x.ref}" in setup or payoff, but there's no such scene.`);
+            const found = payoffs.filter(x => x.s).map(x => x.s!);
+            if (!found.length) { note(`Reveal ${label(id)} has no payoff scene: where does the reader learn it?`); continue; }
+            const first = found.reduce((a, b) => (readingPos.get(a.id) ?? Infinity) <= (readingPos.get(b.id) ?? Infinity) ? a : b);
+            const at = readingPos.get(first.id) ?? Infinity;
+            for (const x of setups) {
+                if (x.s && (readingPos.get(x.s.id) ?? -1) > at) note(`Reveal ${label(id)}: the setup ${label(x.s.id!)} comes after the reader learns it in ${label(first.id!)}.`);
+            }
+        }
+
         const placed = new Set(people.flatMap(p => this.ids(p)));
         const ordered = orderedScenes(this.sceneManager).filter(s => s.id && !s.corkboardNote);
         const unplaced = ordered.filter(s => !placed.has(s.id!));
@@ -1025,14 +1117,18 @@ export class ChronologyView extends ItemView {
     private pickPerson(): void {
         if (!this.data) return;
         const existing = new Set(Object.keys(this.data.timelines));
-        const names = new Set<string>();
+        const options = new Map<string, string>(); // label -> name
+        const add = (name: string, what: string) => { if (name && !existing.has(name)) options.set(`${name} · ${what}`, name); };
         for (const s of this.sceneManager.getAllScenes()) {
-            if (s.pov) names.add(this.canonical(s.pov));
-            for (const c of s.characters ?? []) if (c) names.add(this.canonical(c));
+            if (s.pov) add(this.canonical(s.pov), 'character');
+            for (const c of s.characters ?? []) if (c) add(this.canonical(c), 'character');
         }
-        const options = [...names].filter(n => !existing.has(n)).sort((a, b) => a.localeCompare(b));
-        new StringPickModal(this.app, options, 'Add a person…', async (name) => {
-            this.data!.timelines[name] = [];
+        for (const c of this.plugin.characterManager?.getAllCharacters() ?? []) add(c.name, 'character');
+        for (const e of this.plugin.codexManager?.getAllEntries() ?? []) add(e.name, e.type.replace(/s$/, ''));
+        for (const l of this.plugin.locationManager?.getAllLocations() ?? []) add(l.name, 'place');
+        const labels = [...options.keys()].sort((a, b) => a.localeCompare(b));
+        new StringPickModal(this.app, labels, 'Add a column: a character, item, organisation or place…', async (label) => {
+            this.data!.timelines[options.get(label)!] = [];
             await this.save();
         }).open();
     }

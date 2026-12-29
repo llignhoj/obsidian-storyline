@@ -14580,3 +14580,20 @@ g:hover > .sl-chrono-bracket { stroke-width: 3; }
 .sl-chrono-check-dismiss svg { width: 12px; height: 12px; }
 .sl-chrono-check-toggle { margin: 4px 0; font-size: var(--font-ui-smaller); background: transparent; box-shadow: none; color: var(--text-muted); padding: 0; height: auto; }
 .sl-chrono-check.is-dismissed { opacity: 0.6; }
+/* Beats: inactive scenes with a `kind` (reveal, outcome, handoff, …) */
+.sl-chrono-card.is-beat { border-radius: 14px; }
+.sl-chrono-card.is-kind-reveal { border-color: var(--color-purple); background: color-mix(in srgb, var(--color-purple) 10%, var(--background-primary)); }
+.sl-chrono-card.is-kind-outcome { border-color: var(--color-green); background: color-mix(in srgb, var(--color-green) 10%, var(--background-primary)); }
+.sl-chrono-card.is-kind-handoff { border-color: var(--color-blue); background: color-mix(in srgb, var(--color-blue) 10%, var(--background-primary)); }
+.sl-chrono-card.is-kind-other { border-color: var(--color-yellow); background: color-mix(in srgb, var(--color-yellow) 10%, var(--background-primary)); }
+.sl-chrono-card.is-kind-offpage { border-radius: var(--radius-s); }
+.sl-chrono-kind { display: inline-flex; vertical-align: -2px; margin-right: 4px; color: var(--text-muted); }
+.sl-chrono-kind svg { width: 12px; height: 12px; }
+.is-kind-reveal .sl-chrono-kind { color: var(--color-purple); }
+.is-kind-outcome .sl-chrono-kind { color: var(--color-green); }
+.is-kind-handoff .sl-chrono-kind { color: var(--color-blue); }
+.is-kind-other .sl-chrono-kind { color: var(--color-yellow); }
+.sl-chrono-kind-label { font-size: var(--font-ui-smaller); color: var(--text-muted); margin-right: 4px; text-transform: lowercase; }
+.sl-chrono-avatar.is-thing, .sl-chrono-avatar.is-thing img { border-radius: var(--radius-s); }
+.sl-chrono-avatar.is-icon { display: inline-flex; align-items: center; justify-content: center; color: var(--text-muted); background: var(--background-secondary); }
+.sl-chrono-avatar.is-icon svg { width: 60%; height: 60%; }
