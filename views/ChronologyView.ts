@@ -82,6 +82,8 @@ export class ChronologyView extends ItemView {
     private showDismissed = false;
     /** Collapsed runs the user has opened in Connections only, as `${person}\u0000${first hidden id}`. */
     private expandedRuns = new Set<string>();
+    /** The focused column for the render in progress (see `focus`). */
+    private focusCol: string | null = null;
     /** Per column: the scene IDs inside each placeholder row, for its label and tooltip. */
     private stubRuns = new Map<string, string[]>();
     /** Set while a card or suggestion is being dragged: the columns open up drop slots. */
@@ -402,6 +404,31 @@ export class ChronologyView extends ItemView {
      * one placeholder ID, unless the user has opened it.
      */
     private displayIds(visible: string[]): Map<string, string[]> {
+        const out = this.baseDisplayIds(visible);
+        // Focus: the other columns show only what relates to the focused one,
+        // scenes it shares and scenes in a placement rule with it.
+        const focus = this.focusCol;
+        if (focus && this.data) {
+            const mine = new Set(this.ids(focus));
+            const ruled = new Set<string>();
+            for (const r of this.rules()) {
+                if (r.person === focus) ruled.add(`${r.otherPerson}\u0000${r.otherScene}`);
+                if (r.otherPerson === focus) ruled.add(`${r.person}\u0000${r.scene}`);
+            }
+            for (const p of visible) {
+                if (p === focus) continue;
+                out.set(p, this.ids(p).filter(id => mine.has(id) || ruled.has(`${p}\u0000${id}`)));
+            }
+        }
+        return out;
+    }
+
+    /** Whether a column shows only some of its cards, so reordering and gaps are off. */
+    private isPartial(person: string): boolean {
+        return this.connectionsOnly || (!!this.focusCol && person !== this.focusCol);
+    }
+
+    private baseDisplayIds(visible: string[]): Map<string, string[]> {
         const out = new Map<string, string[]>();
         this.stubRuns.clear();
         if (!this.connectionsOnly || !this.data) {
@@ -603,6 +630,7 @@ export class ChronologyView extends ItemView {
         addPerson.addEventListener('click', () => this.pickPerson());
         const hidden = this.getHidden();
         const focus = this.focus;
+        this.focusCol = focus;
         const linked = focus ? this.connectedTo(focus) : null;
         // Focus decides on its own: the focused column and everything it connects to, hidden or not.
         const visible = people.filter(p => linked ? linked.has(p) : !hidden.has(p));
@@ -618,8 +646,8 @@ export class ChronologyView extends ItemView {
             setIcon(focusBtn.createSpan({ cls: 'sl-chrono-btn-icon' }), 'focus');
             focusBtn.createSpan({ text: focus ? `Focus: ${focus}` : 'Focus' });
             setTooltip(focusBtn, focus
-                ? `Showing ${focus} and the ${visible.length - 1} column${visible.length === 2 ? '' : 's'} it connects to. Click to change or clear.`
-                : 'Pick a column to show only it and the columns it connects to.');
+                ? `Showing ${focus}, and in the ${visible.length - 1} column${visible.length === 2 ? '' : 's'} it connects to, only the scenes that relate to it. Click to change or clear.`
+                : 'Pick a column to see only it and what relates to it in other columns.');
             focusBtn.addEventListener('click', (e) => this.showFocusMenu(e, people));
         }
         const connBtn = head.createEl('button', { cls: `sl-chrono-btn${this.connectionsOnly ? ' is-open' : ''}` });
@@ -825,7 +853,7 @@ export class ChronologyView extends ItemView {
                         : 0;
                     this.renderSlot(canvas, person, index, colX(c), rowY(r));
                 }
-            } else if (!this.connectionsOnly) {
+            } else if (!this.isPartial(person)) {
                 for (const g of gapRows) this.renderGap(canvas, person, g.index, colX(c), rowY(g.row) - (ROW_H - CARD_H) / 2 - 1);
             }
 
@@ -947,9 +975,11 @@ export class ChronologyView extends ItemView {
         setTooltip(remove, `Remove from ${person}'s timeline (the scene itself is kept)`);
         remove.addEventListener('click', (e) => { e.stopPropagation(); void this.removeAt(person, index); });
 
-        // Reordering needs every card in place, so dragging is off in Connections only.
-        card.draggable = !this.connectionsOnly;
-        if (this.connectionsOnly) grip.hide();
+        // Reordering needs every card in place, so dragging is off in Connections only,
+        // and in the other columns while one is in focus.
+        const partial = this.isPartial(person);
+        card.draggable = !partial;
+        if (partial) grip.hide();
         card.addEventListener('dragstart', (e) => this.startDrag(e, { id, person, from: 'card' }));
         this.makeDropTarget(card, person, index, true);
         card.addEventListener('contextmenu', (e) => {
