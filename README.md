@@ -40,8 +40,33 @@ A **Chronology** tab beside Plotlines: each person's own order of events, side b
 - **Editing:** add scenes with the **+** in a column header, between cards, or by the command **Add current scene to a timeline…**; drag to reorder; while dragging, empty rows show drop slots and nothing moves; remove with the **×** on a card.
 - **Suggestions** per column (scenes that list the person in `characters` or as POV but aren't placed yet) and an **Unplaced** list of scenes in no one's timeline.
 - **People** menu to hide columns (remembered per project on this device).
-- **Checks:** missing scenes, duplicates, broken links and contradicted rules as errors; crossings, `characters` gaps, unplaced scenes and differences from reading order as notes.
+- **Links:** join two scenes in a person's column, e.g. the two edits of a revision. Each link lists the people it applies to and is drawn in each of their columns using *their* order. Nested and overlapping links get their own tracks; a link with no end scene stays open to the bottom of the column. Right-click a card → **Start link here…**, then click the end card (or **Leave open**); click a bracket to edit or delete it.
+- **Checks:** missing scenes, duplicates, broken links, links shown for someone whose timeline lacks their scenes, and contradicted rules as errors; crossings, opposite-order links, overlapping or unfinished links, `characters` gaps, unplaced scenes and differences from reading order as notes. Scene names in the checks open the scene.
 - Off-page events are ordinary scenes marked `inactive: true` and `offpage: true` (a custom property), shown with a dashed outline.
+
+#### Reading the chronology view
+
+Each column is one person's order of events, read top to bottom. Rows line up across columns only where scenes are shared or placement rules say so; otherwise row position carries no meaning.
+
+| You see | It means |
+| --- | --- |
+| **Darker card** | The scene's `pov` is this column's person: their version is the one on the page. |
+| **Light card** | The scene is in this person's timeline, but told from someone else's POV (or none). |
+| **Dashed outline, italic title** | Off the page: the scene has `offpage: true`. |
+| **Italic subtitle** | A note for this person on this scene, shown instead of the synopsis. |
+| **Red card, "Missing scene"** | The ID in `chronology.json` has no scene (deleted). The checks offer to remove it. |
+| **Pin icon** | The card has a placement rule (*happened before / after / together with* a scene in another column). Hover for the rule. |
+| **Grey line between columns** | The same scene in two timelines, on the same row in both. |
+| **Orange (diagonal) line** | The same scene, but it can't sit on the same row in both columns, because the two orders around it differ. |
+| **Solid bracket beside a column** | A link between two scenes in this person's timeline. Hover for its type; click to edit. Outer brackets enclose the links nested inside them. |
+| **Dashed bracket** | An open link, left open on purpose: it runs to the end of the column. |
+| **Orange dashed bracket** | An unfinished link: no end scene yet. |
+| **Lightbulb count in a header** | Suggestions: scenes that name this person in `characters` or as POV but aren't in their timeline. |
+| **+ between cards** | Hover to add a scene at that point. |
+
+Inactive scenes that aren't marked `offpage` look like ordinary cards; they only appear if someone's timeline includes them.
+
+The **errors · notes** button opens the checks. Errors are things that are wrong in the file. Notes are things worth knowing, which may be exactly what you intend: with time travel, a crossing or an opposite-order link is often the point.
 
 ### StoryLineReview *(new)*
 
