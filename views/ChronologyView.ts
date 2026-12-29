@@ -305,6 +305,16 @@ export class ChronologyView extends ItemView {
         return undefined;
     }
 
+    /** What a column is, for menus: Person, Place, Item, Organisation, … */
+    private kindLabel(person: string): string {
+        const cat = (this.entity(person)?.category ?? 'character').toLowerCase();
+        if (cat === 'character' || cat === 'characters') return 'Person';
+        if (cat === 'location' || cat === 'locations') return 'Place';
+        if (cat === 'organizations' || cat === 'organisations' || cat === 'organization') return 'Organisation';
+        const one = cat.replace(/s$/, '');
+        return one.charAt(0).toUpperCase() + one.slice(1);
+    }
+
     private isCharacterColumn(person: string): boolean {
         const e = this.entity(person);
         return !e || e.category === 'character';
@@ -335,6 +345,38 @@ export class ChronologyView extends ItemView {
     private setHidden(hidden: Set<string>): void {
         this.app.saveLocalStorage(this.hiddenKey(), [...hidden]);
         this.render();
+    }
+
+    private focusKey(): string {
+        return `storyline-chronology-focus:${this.sceneManager.activeProject?.filePath ?? ''}`;
+    }
+
+    /** The column in focus, if any. Remembered per project on this device. */
+    private get focus(): string | null {
+        const raw = this.app.loadLocalStorage(this.focusKey()) as unknown;
+        return typeof raw === 'string' && this.data && raw in this.data.timelines ? raw : null;
+    }
+
+    private setFocus(person: string | null): void {
+        this.app.saveLocalStorage(this.focusKey(), person);
+        this.expandedRuns.clear();
+        this.render();
+    }
+
+    /** Columns tied to this one: a shared scene, a link shown for both, or a placement rule between them. */
+    private connectedTo(person: string): Set<string> {
+        const out = new Set<string>([person]);
+        if (!this.data) return out;
+        const mine = new Set(this.ids(person));
+        for (const p of Object.keys(this.data.timelines)) {
+            if (p !== person && this.ids(p).some(id => mine.has(id))) out.add(p);
+        }
+        for (const l of this.data.links) if (l.people.includes(person)) for (const p of l.people) if (p in this.data.timelines) out.add(p);
+        for (const r of this.rules()) {
+            if (r.person === person) out.add(r.otherPerson);
+            if (r.otherPerson === person) out.add(r.person);
+        }
+        return out;
     }
 
     private connectionsKey(): string {
@@ -407,17 +449,50 @@ export class ChronologyView extends ItemView {
         el.addEventListener('click', () => { this.expandedRuns.add(stub.slice(STUB.length)); this.render(); });
     }
 
-    private showPeopleMenu(e: MouseEvent, people: string[]): void {
+    private showColumnsMenu(e: MouseEvent, columns: string[]): void {
         const hidden = this.getHidden();
+        const kinds = new Map<string, string[]>();
+        for (const c of columns) {
+            const k = this.kindLabel(c);
+            kinds.set(k, [...(kinds.get(k) ?? []), c]);
+        }
+        const order = ['Person', 'Place', 'Item', 'Organisation'];
+        const kindNames = [...kinds.keys()].sort((a, b) => {
+            const ia = order.indexOf(a), ib = order.indexOf(b);
+            return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+        });
+        const plural = (k: string) => k === 'Person' ? 'people' : `${k.toLowerCase()}s`;
         const menu = new Menu();
-        menu.addItem(i => i.setTitle('Show everyone').setIcon('eye').onClick(() => this.setHidden(new Set())));
-        menu.addSeparator();
-        for (const p of people) {
-            menu.addItem(i => i.setTitle(p).setChecked(!hidden.has(p)).onClick(() => {
-                const next = this.getHidden();
-                if (next.has(p)) next.delete(p); else next.add(p);
-                this.setHidden(next);
-            }));
+        menu.addItem(i => i.setTitle('Show all').setIcon('eye').onClick(() => this.setHidden(new Set())));
+        if (kindNames.length > 1) {
+            for (const k of kindNames) {
+                menu.addItem(i => i.setTitle(`Only ${plural(k)}`).setIcon('filter').onClick(() => {
+                    this.setHidden(new Set(columns.filter(c => this.kindLabel(c) !== k)));
+                }));
+            }
+        }
+        for (const k of kindNames) {
+            menu.addSeparator();
+            for (const c of kinds.get(k)!) {
+                menu.addItem(i => i.setTitle(`${k}: ${c}`).setChecked(!hidden.has(c)).onClick(() => {
+                    const next = this.getHidden();
+                    if (next.has(c)) next.delete(c); else next.add(c);
+                    this.setHidden(next);
+                }));
+            }
+        }
+        menu.showAtMouseEvent(e);
+    }
+
+    private showFocusMenu(e: MouseEvent, columns: string[]): void {
+        const focus = this.focus;
+        const menu = new Menu();
+        if (focus) {
+            menu.addItem(i => i.setTitle('Clear focus').setIcon('x').onClick(() => this.setFocus(null)));
+            menu.addSeparator();
+        }
+        for (const c of columns) {
+            menu.addItem(i => i.setTitle(`${this.kindLabel(c)}: ${c}`).setChecked(c === focus).onClick(() => this.setFocus(c === focus ? null : c)));
         }
         menu.showAtMouseEvent(e);
     }
@@ -522,18 +597,30 @@ export class ChronologyView extends ItemView {
         const people = Object.keys(this.data.timelines);
         const head = container.createDiv('sl-chrono-head');
         const addPerson = head.createEl('button', { cls: 'sl-chrono-btn' });
-        setIcon(addPerson.createSpan({ cls: 'sl-chrono-btn-icon' }), 'user-plus');
+        setIcon(addPerson.createSpan({ cls: 'sl-chrono-btn-icon' }), 'plus');
         addPerson.createSpan({ text: 'Add column' });
         setTooltip(addPerson, 'Add a character, item, organisation or place');
         addPerson.addEventListener('click', () => this.pickPerson());
         const hidden = this.getHidden();
-        const visible = people.filter(p => !hidden.has(p));
+        const focus = this.focus;
+        const linked = focus ? this.connectedTo(focus) : null;
+        // Focus decides on its own: the focused column and everything it connects to, hidden or not.
+        const visible = people.filter(p => linked ? linked.has(p) : !hidden.has(p));
         if (people.length) {
-            const peopleBtn = head.createEl('button', { cls: 'sl-chrono-btn' });
-            setIcon(peopleBtn.createSpan({ cls: 'sl-chrono-btn-icon' }), hidden.size ? 'eye-off' : 'users');
-            peopleBtn.createSpan({ text: hidden.size ? `People ${visible.length}/${people.length}` : 'People' });
-            setTooltip(peopleBtn, 'Show or hide people');
-            peopleBtn.addEventListener('click', (e) => this.showPeopleMenu(e, people));
+            const shown = people.filter(p => !hidden.has(p)).length;
+            const colsBtn = head.createEl('button', { cls: 'sl-chrono-btn' });
+            setIcon(colsBtn.createSpan({ cls: 'sl-chrono-btn-icon' }), hidden.size ? 'eye-off' : 'eye');
+            colsBtn.createSpan({ text: hidden.size ? `Columns ${shown}/${people.length}` : 'Columns' });
+            setTooltip(colsBtn, focus ? 'Show or hide columns. Focus is on, so it decides what shows until you clear it.' : 'Show or hide columns: people, places, items…');
+            colsBtn.addEventListener('click', (e) => this.showColumnsMenu(e, people));
+
+            const focusBtn = head.createEl('button', { cls: `sl-chrono-btn${focus ? ' is-open' : ''}` });
+            setIcon(focusBtn.createSpan({ cls: 'sl-chrono-btn-icon' }), 'focus');
+            focusBtn.createSpan({ text: focus ? `Focus: ${focus}` : 'Focus' });
+            setTooltip(focusBtn, focus
+                ? `Showing ${focus} and the ${visible.length - 1} column${visible.length === 2 ? '' : 's'} it connects to. Click to change or clear.`
+                : 'Pick a column to show only it and the columns it connects to.');
+            focusBtn.addEventListener('click', (e) => this.showFocusMenu(e, people));
         }
         const connBtn = head.createEl('button', { cls: `sl-chrono-btn${this.connectionsOnly ? ' is-open' : ''}` });
         setIcon(connBtn.createSpan({ cls: 'sl-chrono-btn-icon' }), 'spline');
@@ -550,7 +637,8 @@ export class ChronologyView extends ItemView {
         unplacedBtn.addEventListener('click', () => { this.unplacedOpen = !this.unplacedOpen; this.render(); });
 
         const shownIds = this.displayIds(visible);
-        const rules = this.rules().filter(r => !hidden.has(r.person) && !hidden.has(r.otherPerson)
+        const shownCols = new Set(visible);
+        const rules = this.rules().filter(r => shownCols.has(r.person) && shownCols.has(r.otherPerson)
             && (shownIds.get(r.person)?.includes(r.scene) ?? false) && (shownIds.get(r.otherPerson)?.includes(r.otherScene) ?? false));
         const layout = layoutChronology(visible.map(p => ({ person: p, ids: shownIds.get(p) ?? [] })), rules);
         this.renderChecks(head, people, layout.rejected);
@@ -571,7 +659,7 @@ export class ChronologyView extends ItemView {
             return;
         }
         if (visible.length === 0) {
-            container.createDiv({ cls: 'sl-chrono-empty', text: 'Everyone is hidden. Use People to show them again.' });
+            container.createDiv({ cls: 'sl-chrono-empty', text: 'Every column is hidden. Use Columns to show them again.' });
             return;
         }
 
@@ -590,7 +678,7 @@ export class ChronologyView extends ItemView {
         const headers = newScroll.createDiv('sl-chrono-headers');
         headers.style.width = `${width}px`;
         layout.columns.forEach((person, c) => {
-            const h = headers.createDiv('sl-chrono-colhead');
+            const h = headers.createDiv(`sl-chrono-colhead${person === focus ? ' is-focus' : ''}`);
             h.style.left = `${colX(c)}px`;
             h.style.width = `${COL_W}px`;
             const top = h.createDiv('sl-chrono-colhead-top');
@@ -601,6 +689,9 @@ export class ChronologyView extends ItemView {
             top.addEventListener('contextmenu', (e) => {
                 e.preventDefault();
                 const menu = new Menu();
+                menu.addItem(i => person === focus
+                    ? i.setTitle('Clear focus').setIcon('x').onClick(() => this.setFocus(null))
+                    : i.setTitle(`Focus on ${person}`).setIcon('focus').onClick(() => this.setFocus(person)));
                 menu.addItem(i => i.setTitle(`Hide ${person}`).setIcon('eye-off').onClick(() => {
                     const next = this.getHidden(); next.add(person); this.setHidden(next);
                 }));
@@ -784,11 +875,12 @@ export class ChronologyView extends ItemView {
         } else {
             initials();
         }
-        if (char?.filePath) {
+        const charPath = char?.filePath;
+        if (char && charPath) {
             el.addClass('is-link');
             setTooltip(el, `Open ${char.name}${char.category === 'character' ? ' in the Codex' : ` (${char.category})`}`);
             el.addEventListener('click', () => {
-                const file = this.app.vault.getAbstractFileByPath(char.filePath);
+                const file = this.app.vault.getAbstractFileByPath(charPath);
                 if (file instanceof TFile) void this.app.workspace.getLeaf('tab').openFile(file);
             });
         }
@@ -1283,14 +1375,14 @@ export class ChronologyView extends ItemView {
         if (!this.data) return;
         const existing = new Set(Object.keys(this.data.timelines));
         const options = new Map<string, string>(); // label -> name
-        const add = (name: string, what: string) => { if (name && !existing.has(name)) options.set(`${name} · ${what}`, name); };
+        const add = (name: string, what: string) => { if (name && !existing.has(name)) options.set(`${what}: ${name}`, name); };
         for (const s of this.sceneManager.getAllScenes()) {
-            if (s.pov) add(this.canonical(s.pov), 'character');
-            for (const c of s.characters ?? []) if (c) add(this.canonical(c), 'character');
+            if (s.pov) add(this.canonical(s.pov), 'Person');
+            for (const c of s.characters ?? []) if (c) add(this.canonical(c), 'Person');
         }
-        for (const c of this.plugin.characterManager?.getAllCharacters() ?? []) add(c.name, 'character');
-        for (const e of this.plugin.codexManager?.getAllEntries() ?? []) add(e.name, e.type.replace(/s$/, ''));
-        for (const l of this.plugin.locationManager?.getAllLocations() ?? []) add(l.name, 'place');
+        for (const c of this.plugin.characterManager?.getAllCharacters() ?? []) add(c.name, 'Person');
+        for (const e of this.plugin.codexManager?.getAllEntries() ?? []) add(e.name, this.kindLabel(e.name));
+        for (const l of this.plugin.locationManager?.getAllLocations() ?? []) add(l.name, 'Place');
         const labels = [...options.keys()].sort((a, b) => a.localeCompare(b));
         new StringPickModal(this.app, labels, 'Add a column: a character, item, organisation or place…', async (label) => {
             this.data!.timelines[options.get(label)!] = [];
