@@ -365,6 +365,17 @@ export class ChronologyView extends ItemView {
         this.render();
     }
 
+    /** How Focus treats the other columns' unrelated scenes: leave them out, or fold them into stubs. */
+    private get focusMode(): 'hide' | 'fold' {
+        return this.app.loadLocalStorage(`storyline-chronology-focus-mode:${this.sceneManager.activeProject?.filePath ?? ''}`) === 'fold' ? 'fold' : 'hide';
+    }
+
+    private setFocusMode(mode: 'hide' | 'fold'): void {
+        this.app.saveLocalStorage(`storyline-chronology-focus-mode:${this.sceneManager.activeProject?.filePath ?? ''}`, mode);
+        this.expandedRuns.clear();
+        this.render();
+    }
+
     /** Columns tied to this one: a shared scene, a link shown for both, or a placement rule between them. */
     private connectedTo(person: string): Set<string> {
         const out = new Set<string>([person]);
@@ -415,9 +426,11 @@ export class ChronologyView extends ItemView {
                 if (r.person === focus) ruled.add(`${r.otherPerson}\u0000${r.otherScene}`);
                 if (r.otherPerson === focus) ruled.add(`${r.person}\u0000${r.scene}`);
             }
+            const fold = this.focusMode === 'fold';
             for (const p of visible) {
                 if (p === focus) continue;
-                out.set(p, this.ids(p).filter(id => mine.has(id) || ruled.has(`${p}\u0000${id}`)));
+                const related = (id: string) => mine.has(id) || ruled.has(`${p}\u0000${id}`);
+                out.set(p, fold ? this.foldRuns(p, related) : this.ids(p).filter(related));
             }
         }
         return out;
@@ -442,25 +455,31 @@ export class ChronologyView extends ItemView {
         const ruled = new Set<string>();
         for (const r of this.rules()) { ruled.add(`${r.person}\u0000${r.scene}`); ruled.add(`${r.otherPerson}\u0000${r.otherScene}`); }
         for (const p of visible) {
-            const shown: string[] = [];
-            let run: string[] = [];
-            const flush = () => {
-                if (!run.length) return;
-                const key = `${p}\u0000${run[0]}`;
-                if (this.expandedRuns.has(key)) shown.push(...run);
-                else { const stub = `${STUB}${key}`; shown.push(stub); this.stubRuns.set(stub, run); }
-                run = [];
-            };
-            for (const id of this.ids(p)) {
+            out.set(p, this.foldRuns(p, id => {
                 const scene = this.scenesById.get(id);
-                const keep = (owners.get(id)?.size ?? 0) > 1 || linkEnds.has(`${p}\u0000${id}`)
+                return (owners.get(id)?.size ?? 0) > 1 || linkEnds.has(`${p}\u0000${id}`)
                     || ruled.has(`${p}\u0000${id}`) || (!!scene && !!this.sceneKind(scene));
-                if (keep) { flush(); shown.push(id); } else run.push(id);
-            }
-            flush();
-            out.set(p, shown);
+            }));
         }
         return out;
+    }
+
+    /** A column's cards with each run of the ones `keep` rejects folded into a stub (unless the user opened it). */
+    private foldRuns(p: string, keep: (id: string) => boolean): string[] {
+        const shown: string[] = [];
+        let run: string[] = [];
+        const flush = () => {
+            if (!run.length) return;
+            const key = `${p}\u0000${run[0]}`;
+            if (this.expandedRuns.has(key)) shown.push(...run);
+            else { const stub = `${STUB}${key}`; shown.push(stub); this.stubRuns.set(stub, run); }
+            run = [];
+        };
+        for (const id of this.ids(p)) {
+            if (keep(id)) { flush(); shown.push(id); } else run.push(id);
+        }
+        flush();
+        return shown;
     }
 
     private renderStub(canvas: HTMLElement, stub: string, x: number, y: number): void {
@@ -513,11 +532,15 @@ export class ChronologyView extends ItemView {
 
     private showFocusMenu(e: MouseEvent, columns: string[]): void {
         const focus = this.focus;
+        const mode = this.focusMode;
         const menu = new Menu();
         if (focus) {
             menu.addItem(i => i.setTitle('Clear focus').setIcon('x').onClick(() => this.setFocus(null)));
             menu.addSeparator();
         }
+        menu.addItem(i => i.setTitle('Hide other scenes').setChecked(mode === 'hide').onClick(() => this.setFocusMode('hide')));
+        menu.addItem(i => i.setTitle('Fold other scenes').setChecked(mode === 'fold').onClick(() => this.setFocusMode('fold')));
+        menu.addSeparator();
         for (const c of columns) {
             menu.addItem(i => i.setTitle(`${this.kindLabel(c)}: ${c}`).setChecked(c === focus).onClick(() => this.setFocus(c === focus ? null : c)));
         }
@@ -646,7 +669,7 @@ export class ChronologyView extends ItemView {
             setIcon(focusBtn.createSpan({ cls: 'sl-chrono-btn-icon' }), 'focus');
             focusBtn.createSpan({ text: focus ? `Focus: ${focus}` : 'Focus' });
             setTooltip(focusBtn, focus
-                ? `Showing ${focus}, and in the ${visible.length - 1} column${visible.length === 2 ? '' : 's'} it connects to, only the scenes that relate to it. Click to change or clear.`
+                ? `Showing ${focus}, and in the ${visible.length - 1} column${visible.length === 2 ? '' : 's'} it connects to, only the scenes that relate to it; the rest are ${this.focusMode === 'fold' ? 'folded' : 'left out'}. Click to change or clear.`
                 : 'Pick a column to see only it and what relates to it in other columns.');
             focusBtn.addEventListener('click', (e) => this.showFocusMenu(e, people));
         }
