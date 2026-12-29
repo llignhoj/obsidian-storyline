@@ -23,8 +23,20 @@ const ROW_H = 58;
 const CARD_H = 46;
 const PAD = 16;
 const DRAG_MIME = 'application/x-storyline-chronology';
-/** Icons for the beat kinds the view knows; any other `kind` gets a tag. */
-const KIND_ICONS: Record<string, string> = { offpage: 'eye-off', reveal: 'eye', outcome: 'flag', handoff: 'arrow-right-left' };
+/**
+ * Beat kinds the view knows: icon and colour class. Any other `kind` gets a
+ * tag and the "other" colour; an `icon:` property on the scene overrides the
+ * icon for any kind (any Lucide icon name).
+ */
+const KINDS: Record<string, { icon: string; style: string }> = {
+    offpage: { icon: 'eye-off', style: 'offpage' },
+    reveal: { icon: 'eye', style: 'reveal' },
+    outcome: { icon: 'flag', style: 'outcome' },
+    handover: { icon: 'hand', style: 'handover' },
+    handoff: { icon: 'hand', style: 'handover' },
+    death: { icon: 'skull', style: 'death' },
+    birth: { icon: 'baby', style: 'birth' },
+};
 /** Fallback icons for columns that aren't characters, by Codex category. */
 const ENTITY_ICONS: Record<string, string> = { items: 'package', organizations: 'building-2', location: 'map-pin', lore: 'book-open', systems: 'cog', culture: 'globe' };
 
@@ -117,6 +129,12 @@ export class ChronologyView extends ItemView {
         const kind = typeof fm?.kind === 'string' ? fm.kind.trim().toLowerCase() : '';
         if (kind) return kind;
         return fm?.offpage === true || fm?.offpage === 'true' ? 'offpage' : undefined;
+    }
+
+    /** The scene's `icon:` property (a Lucide icon name), if any. */
+    private sceneIcon(scene: Scene): string | undefined {
+        const fm: Record<string, unknown> | undefined = this.app.metadataCache.getCache(scene.filePath)?.frontmatter;
+        return typeof fm?.icon === 'string' && fm.icon.trim() ? fm.icon.trim() : undefined;
     }
 
     /** A scene named in setup_scenes / payoff_scenes, which StoryLine stores by title (sometimes as a link). */
@@ -291,8 +309,10 @@ export class ChronologyView extends ItemView {
         if ((scene.characters ?? []).some(c => this.canonical(c) === target)) return true;
         // Items, organisations and places: the scene links to their note.
         if (this.isCharacterColumn(person)) return false;
-        const fp = this.entity(person)?.filePath;
-        return !!fp && !!this.app.metadataCache.resolvedLinks[scene.filePath]?.[fp];
+        const ent = this.entity(person);
+        if (!ent) return false;
+        const listed = Object.values(scene.codexLinks ?? {}).flat().some(n => this.canonical(n) === ent.name);
+        return listed || (!!ent.filePath && !!this.app.metadataCache.resolvedLinks[scene.filePath]?.[ent.filePath]);
     }
 
     // ── Hidden people (a view setting, kept per project in local storage) ──
@@ -611,7 +631,7 @@ export class ChronologyView extends ItemView {
                 empty.style.height = `${CARD_H}px`;
                 setIcon(empty.createSpan({ cls: 'sl-chrono-btn-icon' }), 'plus');
                 empty.createSpan({ text: 'Add scene' });
-                empty.addEventListener('click', () => this.pickScene(person, 0));
+                empty.addEventListener('click', (e) => this.showAddMenu(e, person, 0));
                 this.makeDropTarget(empty, person, 0);
                 return;
             }
@@ -707,10 +727,12 @@ export class ChronologyView extends ItemView {
             const kind = this.sceneKind(scene);
             const titleEl = card.createDiv({ cls: 'sl-chrono-card-title' });
             if (kind) {
-                card.addClass('is-beat', `is-kind-${KIND_ICONS[kind] ? kind : 'other'}`);
+                const known = KINDS[kind];
+                card.addClass('is-beat', `is-kind-${known?.style ?? 'other'}`);
                 const k = titleEl.createSpan({ cls: 'sl-chrono-kind' });
-                setIcon(k, KIND_ICONS[kind] ?? 'tag');
-                if (!KIND_ICONS[kind]) titleEl.createSpan({ cls: 'sl-chrono-kind-label', text: kind });
+                setIcon(k, this.sceneIcon(scene) ?? known?.icon ?? 'tag');
+                if (!k.querySelector('svg')) setIcon(k, known?.icon ?? 'tag');
+                if (!known) titleEl.createSpan({ cls: 'sl-chrono-kind-label', text: kind });
             }
             titleEl.appendText(sceneLabel(scene));
             card.createDiv({ cls: 'sl-chrono-card-sub', text: plainText(note ?? scene.synopsis) });
@@ -761,8 +783,12 @@ export class ChronologyView extends ItemView {
                 .onClick(() => this.insertScene(person, id, index - 1, index)));
             if (index < list.length - 1) menu.addItem(i => i.setTitle('Move down').setIcon('arrow-down')
                 .onClick(() => this.insertScene(person, id, index + 2, index)));
-            menu.addItem(i => i.setTitle('Add scene after…').setIcon('plus')
+            menu.addItem(i => i.setTitle('Add existing scene after…').setIcon('plus')
                 .onClick(() => this.pickScene(person, index + 1)));
+            menu.addItem(i => i.setTitle('New scene after…').setIcon('file-plus')
+                .onClick(() => this.newSceneAt(person, index + 1, false)));
+            menu.addItem(i => i.setTitle('New beat after…').setIcon('sparkles')
+                .onClick(() => this.newSceneAt(person, index + 1, true)));
             menu.addSeparator();
             menu.addItem(i => i.setTitle('Start link here…').setIcon('brackets')
                 .onClick(() => this.startLink(person, id)));
@@ -792,7 +818,7 @@ export class ChronologyView extends ItemView {
         const btn = gap.createEl('button', { cls: 'sl-chrono-gap-btn' });
         setIcon(btn, 'plus');
         setTooltip(btn, `Add a scene to ${person}'s timeline here`);
-        btn.addEventListener('click', () => this.pickScene(person, index));
+        btn.addEventListener('click', (e) => this.showAddMenu(e, person, index));
         this.makeDropTarget(gap, person, index);
     }
 
@@ -1106,6 +1132,53 @@ export class ChronologyView extends ItemView {
         }).open();
     }
 
+    /** The + menu: add an existing scene here, or make a new scene or beat and add it. */
+    showAddMenu(e: MouseEvent, person: string, index: number): void {
+        const menu = new Menu();
+        menu.addItem(i => i.setTitle('Existing scene…').setIcon('file-search').onClick(() => this.pickScene(person, index)));
+        menu.addItem(i => i.setTitle('New scene…').setIcon('file-plus').onClick(() => this.newSceneAt(person, index, false)));
+        menu.addItem(i => i.setTitle('New beat…').setIcon('sparkles').onClick(() => this.newSceneAt(person, index, true)));
+        menu.showAtMouseEvent(e);
+    }
+
+    /**
+     * Create a scene (or an inactive beat with a kind) and put it in this
+     * person's timeline at `index`. It takes its act and chapter from the
+     * neighbouring card so it lands near it in StoryLine, and records the
+     * column's person (characters) or Codex entry (codexLinks).
+     */
+    private newSceneAt(person: string, index: number, beat: boolean): void {
+        const kinds = new Set(Object.keys(KINDS).filter(k => k !== 'handoff'));
+        for (const sc of this.scenesById.values()) { const k = this.sceneKind(sc); if (k) kinds.add(k); }
+        new NewSceneModal(this.app, beat, [...kinds].sort(), async ({ title, kind }) => {
+            const ids = this.ids(person);
+            const neighbour = this.scenesById.get(ids[index - 1] ?? '') ?? this.scenesById.get(ids[index] ?? '');
+            const ent = this.entity(person);
+            const data: Partial<Scene> = { title, status: 'idea' };
+            if (neighbour?.act !== undefined) data.act = neighbour.act;
+            if (neighbour?.chapter !== undefined) data.chapter = neighbour.chapter;
+            if (!ent || ent.category === 'character') data.characters = [ent?.name ?? person];
+            else data.codexLinks = { [ent.category]: [ent.name] };
+            if (beat) data.inactive = true;
+            try {
+                const file = await this.sceneManager.createScene(data, neighbour);
+                if (beat) {
+                    // A beat isn't told from anyone's point of view: drop StoryLine's default POV.
+                    await this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+                        if (kind) fm.kind = kind;
+                        delete fm.pov;
+                    });
+                }
+                await this.sceneManager.initialize();
+                if (!data.id) throw new Error('The new scene has no id.');
+                await this.insertScene(person, data.id, index);
+                new Notice(`Created ${file.basename}. Click its card to open it.`);
+            } catch (err) {
+                new Notice(`Couldn't create the scene: ${err instanceof Error ? err.message : String(err)}`);
+            }
+        }).open();
+    }
+
     pickScene(person: string, index: number): void {
         const inList = new Set(this.ids(person));
         const scenes = orderedScenes(this.sceneManager).filter(s => s.id && !s.corkboardNote && !inList.has(s.id));
@@ -1142,6 +1215,41 @@ export class ScenePickModal extends FuzzySuggestModal<Scene> {
     getItems(): Scene[] { return this.scenes; }
     getItemText(s: Scene): string { return sceneLabel(s); }
     onChooseItem(s: Scene): void { this.onPick(s); }
+}
+
+/** Title (and, for a beat, its kind) for a scene made from the chronology view. */
+export class NewSceneModal extends Modal {
+    constructor(app: App, private beat: boolean, private kinds: string[], private onSubmit: (v: { title: string; kind: string }) => void | Promise<void>) {
+        super(app);
+    }
+    onOpen(): void {
+        this.titleEl.setText(this.beat ? 'New beat' : 'New scene');
+        const title = this.contentEl.createEl('input', { type: 'text', cls: 'sl-chrono-type-input' });
+        title.placeholder = this.beat ? 'What happens, e.g. NuBio revised' : 'Scene title';
+        let kind: HTMLInputElement | null = null;
+        if (this.beat) {
+            const listId = `sl-chrono-kinds-${Date.now()}`;
+            kind = this.contentEl.createEl('input', { type: 'text', cls: 'sl-chrono-type-input sl-chrono-kind-input', value: 'reveal' });
+            kind.placeholder = 'Kind: reveal, outcome, handover, death…';
+            kind.setAttribute('list', listId);
+            const list = this.contentEl.createEl('datalist');
+            list.id = listId;
+            for (const k of this.kinds) list.createEl('option', { value: k });
+            this.contentEl.createDiv({ cls: 'setting-item-description', text: 'Beats are inactive scenes: hidden from the manuscript and exports.' });
+        }
+        const row = this.contentEl.createDiv('modal-button-container');
+        const ok = row.createEl('button', { cls: 'mod-cta', text: 'Create' });
+        const submit = () => {
+            const t = title.value.trim();
+            if (!t) { title.focus(); return; }
+            this.close();
+            void this.onSubmit({ title: t, kind: kind?.value.trim() ?? '' });
+        };
+        ok.addEventListener('click', submit);
+        for (const el of [title, kind]) el?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
+        window.setTimeout(() => title.focus(), 0);
+    }
+    onClose(): void { this.contentEl.empty(); }
 }
 
 /** Free-text link type, with existing types offered as suggestions. */
