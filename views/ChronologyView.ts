@@ -1150,11 +1150,12 @@ export class ChronologyView extends ItemView {
     private newSceneAt(person: string, index: number, beat: boolean): void {
         const kinds = new Set(Object.keys(KINDS).filter(k => k !== 'handoff'));
         for (const sc of this.scenesById.values()) { const k = this.sceneKind(sc); if (k) kinds.add(k); }
-        new NewSceneModal(this.app, beat, [...kinds].sort(), async ({ title, kind }) => {
+        new NewSceneModal(this.app, beat, [...kinds].sort(), async ({ title, kind, synopsis }) => {
             const ids = this.ids(person);
             const neighbour = this.scenesById.get(ids[index - 1] ?? '') ?? this.scenesById.get(ids[index] ?? '');
             const ent = this.entity(person);
             const data: Partial<Scene> = { title, status: 'idea' };
+            if (synopsis) data.synopsis = synopsis;
             if (neighbour?.act !== undefined) data.act = neighbour.act;
             if (neighbour?.chapter !== undefined) data.chapter = neighbour.chapter;
             if (!ent || ent.category === 'character') data.characters = [ent?.name ?? person];
@@ -1172,7 +1173,9 @@ export class ChronologyView extends ItemView {
                 await this.sceneManager.initialize();
                 if (!data.id) throw new Error('The new scene has no id.');
                 await this.insertScene(person, data.id, index);
-                new Notice(`Created ${file.basename}. Click its card to open it.`);
+                // Open it beside the chronology so its fields (Scene Details) are at hand.
+                const other = this.app.workspace.getLeavesOfType('markdown').find(l => l !== this.leaf);
+                await (other ?? this.app.workspace.getLeaf('split', 'vertical')).openFile(file, { active: true });
             } catch (err) {
                 new Notice(`Couldn't create the scene: ${err instanceof Error ? err.message : String(err)}`);
             }
@@ -1219,7 +1222,7 @@ export class ScenePickModal extends FuzzySuggestModal<Scene> {
 
 /** Title (and, for a beat, its kind) for a scene made from the chronology view. */
 export class NewSceneModal extends Modal {
-    constructor(app: App, private beat: boolean, private kinds: string[], private onSubmit: (v: { title: string; kind: string }) => void | Promise<void>) {
+    constructor(app: App, private beat: boolean, private kinds: string[], private onSubmit: (v: { title: string; kind: string; synopsis: string }) => void | Promise<void>) {
         super(app);
     }
     onOpen(): void {
@@ -1235,15 +1238,18 @@ export class NewSceneModal extends Modal {
             const list = this.contentEl.createEl('datalist');
             list.id = listId;
             for (const k of this.kinds) list.createEl('option', { value: k });
-            this.contentEl.createDiv({ cls: 'setting-item-description', text: 'Beats are inactive scenes: hidden from the manuscript and exports.' });
         }
+        const synopsis = this.contentEl.createEl('textarea', { cls: 'sl-chrono-type-input sl-chrono-synopsis-input' });
+        synopsis.placeholder = this.beat ? 'What it is, in a line or two (the synopsis)' : 'Synopsis (optional)';
+        synopsis.rows = 3;
+        if (this.beat) this.contentEl.createDiv({ cls: 'setting-item-description', text: 'Beats are inactive scenes: hidden from the manuscript and exports.' });
         const row = this.contentEl.createDiv('modal-button-container');
         const ok = row.createEl('button', { cls: 'mod-cta', text: 'Create' });
         const submit = () => {
             const t = title.value.trim();
             if (!t) { title.focus(); return; }
             this.close();
-            void this.onSubmit({ title: t, kind: kind?.value.trim() ?? '' });
+            void this.onSubmit({ title: t, kind: kind?.value.trim() ?? '', synopsis: synopsis.value.trim() });
         };
         ok.addEventListener('click', submit);
         for (const el of [title, kind]) el?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });

@@ -14602,3 +14602,4 @@ g:hover > .sl-chrono-bracket { stroke-width: 3; }
 .sl-chrono-card.is-kind-birth { border-color: var(--color-cyan); background: color-mix(in srgb, var(--color-cyan) 10%, var(--background-primary)); }
 .is-kind-birth .sl-chrono-kind { color: var(--color-cyan); }
 .sl-chrono-kind-input { margin-top: 8px; }
+.sl-chrono-synopsis-input { margin-top: 8px; resize: vertical; }
