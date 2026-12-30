@@ -36,6 +36,8 @@ const KINDS: Record<string, { icon: string; style: string }> = {
     handoff: { icon: 'hand', style: 'handover' },
     death: { icon: 'skull', style: 'death' },
     birth: { icon: 'baby', style: 'birth' },
+    arrival: { icon: 'log-in', style: 'arrival' },
+    departure: { icon: 'log-out', style: 'departure' },
 };
 /** Fallback icons for columns that aren't characters, by Codex category. */
 const ENTITY_ICONS: Record<string, string> = { items: 'package', organizations: 'building-2', location: 'map-pin', lore: 'book-open', systems: 'cog', culture: 'globe' };

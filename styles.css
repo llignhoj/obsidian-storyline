@@ -14607,3 +14607,5 @@ g:hover > .sl-chrono-bracket { stroke-width: 3; }
 .sl-chrono-stub:hover { color: var(--text-muted); border-color: var(--interactive-accent); }
 .sl-chrono-colhead.is-focus .sl-chrono-person { color: var(--text-accent); }
 .sl-chrono-colhead.is-focus .sl-chrono-avatar { box-shadow: 0 0 0 2px var(--interactive-accent); }
+.sl-chrono-card.is-kind-arrival, .sl-chrono-card.is-kind-departure { border-color: var(--color-pink); background: color-mix(in srgb, var(--color-pink) 10%, var(--background-primary)); }
+.is-kind-arrival .sl-chrono-kind, .is-kind-departure .sl-chrono-kind { color: var(--color-pink); }
