@@ -48,6 +48,29 @@ export interface ChronologyData {
     [key: string]: unknown;
 }
 
+/**
+ * Rename a column everywhere it's named: its timeline, placement rules that
+ * point at it, links shown for it, and its dismissed suggestions. Returns
+ * false (and changes nothing) if there's no such column or the new name is taken.
+ */
+export function renameColumn(data: ChronologyData, from: string, to: string): boolean {
+    if (from === to || !(from in data.timelines) || to in data.timelines) return false;
+    const timelines: Record<string, ChronologyEntry[]> = {};
+    for (const [k, v] of Object.entries(data.timelines)) timelines[k === from ? to : k] = v;
+    data.timelines = timelines;
+    for (const list of Object.values(data.timelines)) {
+        for (const e of list) {
+            if (typeof e !== 'string') for (const pl of e.place ?? []) if (pl.person === from) pl.person = to;
+        }
+    }
+    for (const l of data.links) l.people = l.people.map(x => x === from ? to : x);
+    if (data.dismissed && from in data.dismissed) {
+        data.dismissed[to] = data.dismissed[from];
+        delete data.dismissed[from];
+    }
+    return true;
+}
+
 export const CHRONOLOGY_FILE = 'chronology.json';
 export const CHRONOLOGY_CHANGED_EVENT = 'storyline:chronology-changed';
 

@@ -65,8 +65,8 @@ import { passLensLabel } from './models/Review';
 import type { ReviewRequest } from './models/Review';
 import type { ReviewScope } from './utils/reviewScope';
 import { ReviewView } from './views/ReviewView';
-import { ChronologyView, addSceneToTimelineFlow } from './views/ChronologyView';
-import { ChronologyManifest, CHRONOLOGY_CHANGED_EVENT } from './services/ChronologyManifest';
+import { ChronologyView, addSceneToTimelineFlow, renameColumnPrefs } from './views/ChronologyView';
+import { ChronologyManifest, CHRONOLOGY_CHANGED_EVENT, renameColumn } from './services/ChronologyManifest';
 import { locateReviewPassage } from './utils/reviewAnchors';
 import { WritingTracker } from './services/WritingTracker';
 import { SnapshotManager } from './services/SnapshotManager';
@@ -935,6 +935,18 @@ export default class SceneCardsPlugin extends Plugin {
         this.registerEvent(this.app.vault.on('modify', (file) => onChronologyFileChange(file.path)));
         this.registerEvent(this.app.vault.on('create', (file) => onChronologyFileChange(file.path)));
         this.registerEvent(this.app.vault.on('delete', (file) => { if (this.chronology?.isChronologyFile(file.path)) this.app.workspace.trigger(CHRONOLOGY_CHANGED_EVENT); }));
+        // Chronology: a renamed character, Codex entry or location takes its column with it.
+        this.registerEvent(this.app.vault.on('rename', (file, oldPath) => {
+            if (!(file instanceof TFile) || file.extension !== 'md') return;
+            const oldName = oldPath.split('/').pop()!.replace(/\.md$/, '');
+            if (oldName === file.basename || !this.chronology) return;
+            void this.chronology.load().then(async data => {
+                if (!data || !renameColumn(data, oldName, file.basename)) return;
+                await this.chronology.save(data);
+                renameColumnPrefs(this.app, this.sceneManager?.activeProject?.filePath ?? '', oldName, file.basename);
+                this.app.workspace.trigger(CHRONOLOGY_CHANGED_EVENT);
+            });
+        }));
         this.registerEvent(this.app.vault.on('create', (file) => onReviewFileChange(file.path)));
         this.registerEvent(this.app.vault.on('modify', (file) => onReviewFileChange(file.path)));
         this.registerEvent(this.app.vault.on('delete', (file) => onReviewFileChange(file.path)));

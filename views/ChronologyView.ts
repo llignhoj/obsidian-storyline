@@ -10,7 +10,7 @@ import { resolveImagePath } from '../components/ImagePicker';
 import { orderedScenes } from '../utils/reviewScope';
 import {
     CHRONOLOGY_CHANGED_EVENT, ChronologyData, ChronologyEntry, ChronologyLink, ChronologyPlace, PlaceRel, compactEntry,
-    emptyChronology, entryId, entryNote, entryPlace,
+    emptyChronology, entryId, entryNote, entryPlace, renameColumn,
 } from '../services/ChronologyManifest';
 import { PlaceRule, layoutChronology, orderCrossings, outOfOrder } from '../utils/chronologyLayout';
 import { LinkSpan, linkSpansFor, overlappingSpans } from '../utils/chronologyLinks';
@@ -743,6 +743,7 @@ export class ChronologyView extends ItemView {
                 menu.addItem(i => person === focus
                     ? i.setTitle('Clear focus').setIcon('x').onClick(() => this.setFocus(null))
                     : i.setTitle(`Focus on ${person}`).setIcon('focus').onClick(() => this.setFocus(person)));
+                menu.addItem(i => i.setTitle('Rename column…').setIcon('pencil').onClick(() => this.pickRename(person)));
                 menu.addItem(i => i.setTitle(`Hide ${person}`).setIcon('eye-off').onClick(() => {
                     const next = this.getHidden(); next.add(person); this.setHidden(next);
                 }));
@@ -1424,9 +1425,32 @@ export class ChronologyView extends ItemView {
         }).open();
     }
 
+    /** Point a column at a different character, Codex entry or place, e.g. after renaming its note. */
+    private pickRename(person: string): void {
+        if (!this.data) return;
+        const options = this.columnOptions();
+        const labels = [...options.keys()].sort((a, b) => a.localeCompare(b));
+        new StringPickModal(this.app, labels, `Rename ${person} to…`, async (label) => {
+            const to = options.get(label)!;
+            if (!this.data || !renameColumn(this.data, person, to)) { new Notice(`${to} already has a column.`); return; }
+            renameColumnPrefs(this.app, this.sceneManager.activeProject?.filePath ?? '', person, to);
+            await this.save();
+        }).open();
+    }
+
     private pickPerson(): void {
         if (!this.data) return;
-        const existing = new Set(Object.keys(this.data.timelines));
+        const options = this.columnOptions();
+        const labels = [...options.keys()].sort((a, b) => a.localeCompare(b));
+        new StringPickModal(this.app, labels, 'Add a column: a character, item, organisation or place…', async (label) => {
+            this.data!.timelines[options.get(label)!] = [];
+            await this.save();
+        }).open();
+    }
+
+    /** Everything that could have a column and doesn't yet, as "Kind: Name" -> name. */
+    private columnOptions(): Map<string, string> {
+        const existing = new Set(Object.keys(this.data?.timelines ?? {}));
         const options = new Map<string, string>(); // label -> name
         const add = (name: string, what: string) => { if (name && !existing.has(name)) options.set(`${what}: ${name}`, name); };
         for (const s of this.sceneManager.getAllScenes()) {
@@ -1436,11 +1460,7 @@ export class ChronologyView extends ItemView {
         for (const c of this.plugin.characterManager?.getAllCharacters() ?? []) add(c.name, 'Person');
         for (const e of this.plugin.codexManager?.getAllEntries() ?? []) add(e.name, this.kindLabel(e.name));
         for (const l of this.plugin.locationManager?.getAllLocations() ?? []) add(l.name, 'Place');
-        const labels = [...options.keys()].sort((a, b) => a.localeCompare(b));
-        new StringPickModal(this.app, labels, 'Add a column: a character, item, organisation or place…', async (label) => {
-            this.data!.timelines[options.get(label)!] = [];
-            await this.save();
-        }).open();
+        return options;
     }
 }
 
@@ -1518,6 +1538,18 @@ export class LinkTypeModal extends Modal {
         this.contentEl.empty();
         if (!this.done) this.onCancel?.();
     }
+}
+
+/** Carry a column's per-device view settings (hidden, focus) across a rename. */
+export function renameColumnPrefs(app: App, projectPath: string, from: string, to: string): void {
+    const hiddenKey = `storyline-chronology-hidden:${projectPath}`;
+    const hidden = app.loadLocalStorage(hiddenKey) as unknown;
+    if (Array.isArray(hidden)) {
+        const names = hidden.filter((x): x is string => typeof x === 'string');
+        if (names.includes(from)) app.saveLocalStorage(hiddenKey, names.map(x => x === from ? to : x));
+    }
+    const focusKey = `storyline-chronology-focus:${projectPath}`;
+    if (app.loadLocalStorage(focusKey) === from) app.saveLocalStorage(focusKey, to);
 }
 
 export class StringPickModal extends FuzzySuggestModal<string> {
