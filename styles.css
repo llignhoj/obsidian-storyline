@@ -14599,6 +14599,8 @@ g:hover > .sl-chrono-bracket { stroke-width: 3; }
 .sl-chrono-avatar.is-icon svg { width: 60%; height: 60%; }
 .sl-chrono-card.is-kind-death { border-color: var(--color-red); background: color-mix(in srgb, var(--color-red) 10%, var(--background-primary)); }
 .is-kind-death .sl-chrono-kind { color: var(--color-red); }
+.sl-chrono-card.is-kind-revised { border-color: var(--color-orange); background: color-mix(in srgb, var(--color-orange) 10%, var(--background-primary)); }
+.is-kind-revised .sl-chrono-kind { color: var(--color-orange); }
 .sl-chrono-card.is-kind-birth { border-color: var(--color-cyan); background: color-mix(in srgb, var(--color-cyan) 10%, var(--background-primary)); }
 .is-kind-birth .sl-chrono-kind { color: var(--color-cyan); }
 .sl-chrono-kind-input { margin-top: 8px; }

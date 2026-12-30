@@ -35,6 +35,7 @@ const KINDS: Record<string, { icon: string; style: string }> = {
     handover: { icon: 'hand', style: 'handover' },
     handoff: { icon: 'hand', style: 'handover' },
     death: { icon: 'skull', style: 'death' },
+    revised: { icon: 'eraser', style: 'revised' },
     birth: { icon: 'baby', style: 'birth' },
     arrival: { icon: 'log-in', style: 'arrival' },
     departure: { icon: 'log-out', style: 'departure' },
