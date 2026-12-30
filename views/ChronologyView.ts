@@ -802,13 +802,66 @@ export class ChronologyView extends ItemView {
         svg.setAttribute('width', String(width));
         svg.setAttribute('height', canvas.style.height.replace('px', ''));
         canvas.appendChild(svg);
+        // A line between two cards. Next-door columns get a straight line or a curve.
+        // A line that would pass behind other cards runs along the empty gap between
+        // rows instead, so it never looks attached to a card it isn't about.
+        const occupied = new Set(layout.cells.map(x => `${layout.columns.indexOf(x.person)}:${x.row}`));
+        const gapH = ROW_H - CARD_H;
+        const connector = (colA: number, rowA: number, colB: number, rowB: number): string => {
+            const [c1, r1, c2, r2] = colA <= colB ? [colA, rowA, colB, rowB] : [colB, rowB, colA, rowA];
+            const x1 = colX(c1) + COL_W, y1 = rowY(r1) + CARD_H / 2;
+            const x2 = colX(c2), y2 = rowY(r2) + CARD_H / 2;
+            let blocked = false;
+            for (let c = c1 + 1; c < c2 && !blocked; c++) {
+                for (let r = Math.min(r1, r2); r <= Math.max(r1, r2); r++) if (occupied.has(`${c}:${r}`)) { blocked = true; break; }
+            }
+            if (!blocked) {
+                if (r1 === r2) return `M ${x1} ${y1} H ${x2}`;
+                const mid = (x1 + x2) / 2;
+                return `M ${x1} ${y1} C ${mid} ${y1}, ${mid} ${y2}, ${x2} ${y2}`;
+            }
+            const yGap = r2 < r1 ? rowY(r1) - gapH / 2 : rowY(r1) + CARD_H + gapH / 2;
+            const xa = x1 + 10, xb = x2 - brRoom - 6;
+            return roundedPath([[x1, y1], [xa, y1], [xa, yGap], [xb, yGap], [xb, y2], [x2, y2]], 5);
+        };
         for (const j of layout.joins) {
-            const x1 = colX(j.fromCol) + COL_W, y1 = rowY(j.fromRow) + CARD_H / 2;
-            const x2 = colX(j.toCol), y2 = rowY(j.toRow) + CARD_H / 2;
-            const mid = (x1 + x2) / 2;
             const path = document.createElementNS(svgNS, 'path');
-            path.setAttribute('d', `M ${x1} ${y1} C ${mid} ${y1}, ${mid} ${y2}, ${x2} ${y2}`);
+            path.setAttribute('d', connector(j.fromCol, j.fromRow, j.toCol, j.toRow));
             path.setAttribute('class', `sl-chrono-join${j.fromRow === j.toRow ? '' : ' is-diagonal'}`);
+            svg.appendChild(path);
+        }
+        // Placement rules: dotted, so "related by a rule" never looks like "the same scene".
+        // Before/after get an arrow pointing to the later card.
+        const marker = document.createElementNS(svgNS, 'marker');
+        marker.setAttribute('id', 'sl-chrono-rule-arrow');
+        marker.setAttribute('viewBox', '0 0 8 8');
+        marker.setAttribute('refX', '7');
+        marker.setAttribute('refY', '4');
+        marker.setAttribute('markerWidth', '7');
+        marker.setAttribute('markerHeight', '7');
+        marker.setAttribute('orient', 'auto-start-reverse');
+        const tip = document.createElementNS(svgNS, 'path');
+        tip.setAttribute('d', 'M 0 0 L 8 4 L 0 8 z');
+        tip.setAttribute('class', 'sl-chrono-rule-tip');
+        marker.appendChild(tip);
+        const defs = document.createElementNS(svgNS, 'defs');
+        defs.appendChild(marker);
+        svg.appendChild(defs);
+        const cellRow = new Map(layout.cells.map(x => [`${x.person}\u0000${x.id}`, x.row] as const));
+        for (const r of rules) {
+            const ra = cellRow.get(`${r.person}\u0000${r.scene}`), rb = cellRow.get(`${r.otherPerson}\u0000${r.otherScene}`);
+            const ca = layout.columns.indexOf(r.person), cb = layout.columns.indexOf(r.otherPerson);
+            if (ra === undefined || rb === undefined || ca < 0 || cb < 0 || ca === cb) continue;
+            const path = document.createElementNS(svgNS, 'path');
+            path.setAttribute('d', connector(ca, ra, cb, rb));
+            path.setAttribute('class', 'sl-chrono-rule');
+            if (r.rel !== 'with') {
+                // The path runs left to right. Arrow at the end that happened later.
+                const thisIsLeft = ca < cb;
+                const laterIsOther = r.rel === 'before';
+                const arrowAtEnd = thisIsLeft === laterIsOther;
+                path.setAttribute(arrowAtEnd ? 'marker-end' : 'marker-start', 'url(#sl-chrono-rule-arrow)');
+            }
             svg.appendChild(path);
         }
         const rowOf = new Map<string, number>(); // `${person}\u0000${id}` -> row
@@ -1540,6 +1593,22 @@ export class LinkTypeModal extends Modal {
         this.contentEl.empty();
         if (!this.done) this.onCancel?.();
     }
+}
+
+/** An SVG path through `points` with rounded corners of radius `r`. */
+function roundedPath(points: [number, number][], r: number): string {
+    let d = `M ${points[0][0]} ${points[0][1]}`;
+    for (let i = 1; i < points.length - 1; i++) {
+        const [px, py] = points[i - 1], [x, y] = points[i], [nx, ny] = points[i + 1];
+        const inLen = Math.hypot(x - px, y - py), outLen = Math.hypot(nx - x, ny - y);
+        const k = Math.min(r, inLen / 2, outLen / 2);
+        if (k <= 0) { d += ` L ${x} ${y}`; continue; }
+        const ax = x - ((x - px) / inLen) * k, ay = y - ((y - py) / inLen) * k;
+        const bx = x + ((nx - x) / outLen) * k, by = y + ((ny - y) / outLen) * k;
+        d += ` L ${ax} ${ay} Q ${x} ${y} ${bx} ${by}`;
+    }
+    const last = points[points.length - 1];
+    return `${d} L ${last[0]} ${last[1]}`;
 }
 
 /** Carry a column's per-device view settings (hidden, focus) across a rename. */

@@ -35,7 +35,7 @@ A **Chronology** tab beside Plotlines: each person's own order of events, side b
 
 - Stored in `System/chronology.json`: one list of scene IDs per person, plus optional per-person notes, revision links and placement rules. Scene frontmatter is not touched.
 - One column per person, with the character's Codex portrait. The longest list goes in the middle and the others are arranged to give the fewest crossing lines.
-- A scene shared by two people is joined across their columns: flat when their orders agree, diagonal when they don't.
+- A scene shared by two people is joined across their columns: flat when their orders agree, diagonal when they don't. A line that would pass behind another column's card runs through the gap between rows instead, so it never looks attached to a card it isn't about.
 - **Placement rules:** right-click a card to say it *happened before*, *after* or *together with* a scene in another column. The layout works out rows from these rules; a rule that contradicts the timelines is reported, not silently ignored.
 - **Editing:** add scenes with the **+** in a column header, between cards, or by the command **Add current scene to a timeline…**. The **+** between cards offers **Existing scene…**, **New scene…** or **New beat…** (an inactive scene with a kind, no POV), each with a title and synopsis, and opens the new note beside the view; a new one takes its act and chapter from the neighbouring card and records the column's character (`characters`) or Codex entry (`codexLinks`); drag to reorder; while dragging, empty rows show drop slots and nothing moves; remove with the **×** on a card.
 - **Suggestions** per column (scenes that list the person in `characters` or as POV but aren't placed yet) and an **Unplaced** list of scenes in no one's timeline.
@@ -64,6 +64,7 @@ Each column is one person's order of events, read top to bottom. Rows line up ac
 | **Pin icon** | The card has a placement rule (*happened before / after / together with* a scene in another column). Hover for the rule. |
 | **Grey line between columns** | The same scene in two timelines, on the same row in both. |
 | **Orange (diagonal) line** | The same scene, but it can't sit on the same row in both columns, because the two orders around it differ. |
+| **Dotted line** | A placement rule: *together with* (no arrow) or *before/after* (the arrow points to the later card). |
 | **Solid bracket beside a column** | A link between two scenes in this person's timeline. Hover for its type; click to edit. Outer brackets enclose the links nested inside them. |
 | **Dashed bracket** | An open link, left open on purpose: it runs to the end of the column. |
 | **Orange dashed bracket** | An unfinished link: no end scene yet. |
