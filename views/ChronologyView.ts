@@ -430,13 +430,19 @@ export class ChronologyView extends ItemView {
         return `storyline-chronology-connections:${this.sceneManager.activeProject?.filePath ?? ''}`;
     }
 
-    /** Connections only: show just the scenes that connect to something, collapse the rest. Remembered per project on this device. */
+    /** Connections only is on (hiding or folding). Remembered per project on this device. */
     private get connectionsOnly(): boolean {
-        return this.app.loadLocalStorage(this.connectionsKey()) === true;
+        return this.connectionsMode !== 'off';
     }
 
-    private setConnectionsOnly(on: boolean): void {
-        this.app.saveLocalStorage(this.connectionsKey(), on);
+    /** Connections only: off, fold the unconnected scenes into stubs, or hide them. `true` is the old setting, which folded. */
+    private get connectionsMode(): 'off' | 'fold' | 'hide' {
+        const raw = this.app.loadLocalStorage(this.connectionsKey()) as unknown;
+        return raw === 'hide' ? 'hide' : raw === 'fold' || raw === true ? 'fold' : 'off';
+    }
+
+    private setConnectionsMode(mode: 'off' | 'fold' | 'hide'): void {
+        this.app.saveLocalStorage(this.connectionsKey(), mode);
         this.expandedRuns.clear();
         this.render();
     }
@@ -444,9 +450,9 @@ export class ChronologyView extends ItemView {
     /**
      * The IDs each visible column shows. Normally the whole list. In
      * Connections only, a scene stays if it's shared with another visible
-     * column, is the end of a link shown for this person, is a beat, or has
-     * (or is the target of) a placement rule; each run of the others becomes
-     * one placeholder ID, unless the user has opened it.
+     * column, is the end of a link shown for this person, or has (or is the
+     * target of) a placement rule. The others are hidden, or each run of them
+     * becomes one placeholder ID unless the user has opened it.
      */
     private displayIds(visible: string[]): Map<string, string[]> {
         const out = this.baseDisplayIds(visible);
@@ -490,12 +496,10 @@ export class ChronologyView extends ItemView {
         const ruled = new Set<string>();
         for (const r of this.rules()) { ruled.add(`${r.person}\u0000${r.scene}`); ruled.add(`${r.otherPerson}\u0000${r.otherScene}`); }
         for (const p of visible) {
-            out.set(p, this.foldRuns(p, id => {
-                const scene = this.scenesById.get(id);
-                if (!this.inScope(id)) return false;
-                return (owners.get(id)?.size ?? 0) > 1 || linkEnds.has(`${p}\u0000${id}`)
-                    || ruled.has(`${p}\u0000${id}`) || (!!scene && !!this.sceneKind(scene));
-            }, this.scopedIds(p)));
+            // Connected: shared with another visible column, the end of a link, or in a placement rule.
+            const keep = (id: string) => this.inScope(id) && ((owners.get(id)?.size ?? 0) > 1
+                || linkEnds.has(`${p}\u0000${id}`) || ruled.has(`${p}\u0000${id}`));
+            out.set(p, this.connectionsMode === 'hide' ? this.scopedIds(p).filter(keep) : this.foldRuns(p, keep, this.scopedIds(p)));
         }
         return out;
     }
@@ -791,11 +795,18 @@ export class ChronologyView extends ItemView {
         }
         const connBtn = head.createEl('button', { cls: `sl-chrono-btn${this.connectionsOnly ? ' is-open' : ''}` });
         setIcon(connBtn.createSpan({ cls: 'sl-chrono-btn-icon' }), 'spline');
-        connBtn.createSpan({ text: 'Connections only' });
-        setTooltip(connBtn, this.connectionsOnly
-            ? 'Showing only scenes that connect to something. Click to show every scene.'
-            : 'Show only shared scenes, link ends, beats and placed scenes; collapse the rest.');
-        connBtn.addEventListener('click', () => this.setConnectionsOnly(!this.connectionsOnly));
+        const cmode = this.connectionsMode;
+        connBtn.createSpan({ text: cmode === 'fold' ? 'Connections only (folded)' : 'Connections only' });
+        setTooltip(connBtn, cmode === 'off'
+            ? 'Show only scenes that connect to another column (a shared scene, a link end or a placement rule).'
+            : `Showing only connected scenes; the rest are ${cmode === 'hide' ? 'hidden' : 'folded'}. Click to change.`);
+        connBtn.addEventListener('click', (e) => {
+            const menu = new Menu();
+            menu.addItem(i => i.setTitle('Show every scene').setChecked(cmode === 'off').onClick(() => this.setConnectionsMode('off')));
+            menu.addItem(i => i.setTitle('Hide unconnected scenes').setChecked(cmode === 'hide').onClick(() => this.setConnectionsMode('hide')));
+            menu.addItem(i => i.setTitle('Fold unconnected scenes').setChecked(cmode === 'fold').onClick(() => this.setConnectionsMode('fold')));
+            menu.showAtMouseEvent(e);
+        });
         const unplaced = this.unplaced();
         const unplacedBtn = head.createEl('button', { cls: `sl-chrono-btn${this.unplacedOpen ? ' is-open' : ''}` });
         setIcon(unplacedBtn.createSpan({ cls: 'sl-chrono-btn-icon' }), 'inbox');
@@ -804,8 +815,8 @@ export class ChronologyView extends ItemView {
         unplacedBtn.addEventListener('click', () => { this.unplacedOpen = !this.unplacedOpen; this.render(); });
 
         const shownIds = this.displayIds(allVisible);
-        // Acts filter in Hide mode: a column with nothing in the chosen acts drops out.
-        const visible = this.scopeHidden.size && this.focusMode === 'hide'
+        // Hiding scenes (Acts in Hide mode, or Connections only: hide): a column left with nothing drops out.
+        const visible = (this.scopeHidden.size && this.focusMode === 'hide') || this.connectionsMode === 'hide'
             ? allVisible.filter(p => p === focus || (shownIds.get(p)?.length ?? 0) > 0) : allVisible;
         const shownCols = new Set(visible);
         const rules = this.rules().filter(r => shownCols.has(r.person) && shownCols.has(r.otherPerson)
