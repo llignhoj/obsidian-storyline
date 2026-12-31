@@ -494,7 +494,13 @@ export class ChronologyView extends ItemView {
         const linkEnds = new Set<string>();
         for (const l of this.data.links) for (const p of l.people) { linkEnds.add(`${p}\u0000${l.from}`); if (l.to) linkEnds.add(`${p}\u0000${l.to}`); }
         const ruled = new Set<string>();
-        for (const r of this.rules()) { ruled.add(`${r.person}\u0000${r.scene}`); ruled.add(`${r.otherPerson}\u0000${r.otherScene}`); }
+        // Only rules between two showing columns: a rule to a hidden column connects to nothing you can see.
+        const shown = new Set(visible);
+        for (const r of this.rules()) {
+            if (!shown.has(r.person) || !shown.has(r.otherPerson)) continue;
+            ruled.add(`${r.person}\u0000${r.scene}`);
+            ruled.add(`${r.otherPerson}\u0000${r.otherScene}`);
+        }
         for (const p of visible) {
             // Connected: shared with another visible column, the end of a link, or in a placement rule.
             const keep = (id: string) => this.inScope(id) && ((owners.get(id)?.size ?? 0) > 1
