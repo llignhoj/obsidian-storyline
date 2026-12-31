@@ -102,6 +102,8 @@ export class ChronologyView extends ItemView {
     private shownNow = new Set<string>();
     private ownersAll = new Map<string, Set<string>>();
     /** A card to scroll to and highlight after the next render (a column was just revealed). */
+    /** Line groups touching each card (`person\u0000id`), for lighting a card's lines on hover. */
+    private linesByCard = new Map<string, SVGGElement[]>();
     private pendingReveal: { from: { person: string; id: string }; targets: Map<string, string> } | null = null;
     /** Per column: the scene IDs inside each placeholder row, for its label and tooltip. */
     private stubRuns = new Map<string, string[]>();
@@ -1115,11 +1117,33 @@ export class ChronologyView extends ItemView {
             const xa = x1 + 10, xb = x2 - brRoom - 6;
             return roundedPath([[x1, y1], [xa, y1], [xa, yGap], [xb, yGap], [xb, y2], [x2, y2]], 5);
         };
+        // Each line sits in a group with a wide invisible copy to catch the mouse. Hover a line to
+        // bring it forward, thicken it and ring the cards at its ends; hover a card to light its lines.
+        this.linesByCard.clear();
+        const label = (id: string) => { const sc = this.scenesById.get(id); return sc ? sceneLabel(sc) : id; };
+        const addLine = (path: SVGPathElement, a: string, b: string, tip: string) => {
+            const g = document.createElementNS(svgNS, 'g');
+            g.setAttribute('class', 'sl-chrono-line');
+            const hit = document.createElementNS(svgNS, 'path');
+            hit.setAttribute('d', path.getAttribute('d') ?? '');
+            hit.setAttribute('class', 'sl-chrono-line-hit');
+            const t = document.createElementNS(svgNS, 'title');
+            t.textContent = tip;
+            hit.appendChild(t);
+            g.append(path, hit);
+            svg.appendChild(g);
+            const ends = () => Array.from(canvas.querySelectorAll<HTMLElement>('.sl-chrono-card'))
+                .filter(c => [a, b].includes(`${c.getAttr('data-person') ?? ''}\u0000${c.getAttr('data-id') ?? ''}`));
+            hit.addEventListener('mouseenter', () => { this.lightLine(g, true); for (const c of ends()) c.addClass('is-line-end'); });
+            hit.addEventListener('mouseleave', () => { this.lightLine(g, false); for (const c of ends()) c.removeClass('is-line-end'); });
+            for (const k of [a, b]) this.linesByCard.set(k, [...(this.linesByCard.get(k) ?? []), g]);
+        };
         for (const j of layout.joins) {
             const path = document.createElementNS(svgNS, 'path');
             path.setAttribute('d', connector(j.fromCol, j.fromRow, j.toCol, j.toRow));
             path.setAttribute('class', `sl-chrono-join${j.fromRow === j.toRow ? '' : ' is-diagonal'}`);
-            svg.appendChild(path);
+            const pa = layout.columns[j.fromCol], pb = layout.columns[j.toCol];
+            addLine(path, `${pa}\u0000${j.id}`, `${pb}\u0000${j.id}`, `${label(j.id)}\n${pa} ↔ ${pb}: the same scene`);
         }
         // Placement rules: dotted, so "related by a rule" never looks like "the same scene".
         // Before/after get an arrow pointing to the later card.
@@ -1153,7 +1177,8 @@ export class ChronologyView extends ItemView {
                 const arrowAtEnd = thisIsLeft === laterIsOther;
                 path.setAttribute(arrowAtEnd ? 'marker-end' : 'marker-start', 'url(#sl-chrono-rule-arrow)');
             }
-            svg.appendChild(path);
+            addLine(path, `${r.person}\u0000${r.scene}`, `${r.otherPerson}\u0000${r.otherScene}`,
+                `${r.person} · ${label(r.scene)}\n${REL_LABEL[r.rel].toLowerCase()}\n${r.otherPerson} · ${label(r.otherScene)}`);
         }
         const rowOf = new Map<string, number>(); // `${person}\u0000${id}` -> row
         for (const cell of layout.cells) rowOf.set(`${cell.person}\u0000${cell.id}`, cell.row);
@@ -1239,6 +1264,11 @@ export class ChronologyView extends ItemView {
         const reveal = this.pendingReveal;
         this.pendingReveal = null;
         if (reveal) this.showReveal(newScroll, canvas, headers, reveal, colX, layout.columns);
+    }
+
+    /** Highlight a line (and bring it to the front so it isn't hidden under others), or undo it. */
+    private lightLine(g: SVGGElement, on: boolean): void {
+        if (on) { g.parentNode?.appendChild(g); g.classList.add('is-hover'); } else g.classList.remove('is-hover');
     }
 
     /**
@@ -1404,6 +1434,8 @@ export class ChronologyView extends ItemView {
         const card = canvas.createDiv('sl-chrono-card');
         card.setAttr('data-person', person);
         card.setAttr('data-id', id);
+        card.addEventListener('mouseenter', () => { for (const g of this.linesByCard.get(`${person}\u0000${id}`) ?? []) this.lightLine(g, true); });
+        card.addEventListener('mouseleave', () => { for (const g of this.linesByCard.get(`${person}\u0000${id}`) ?? []) this.lightLine(g, false); });
         card.style.left = `${x}px`;
         card.style.top = `${y}px`;
         card.style.width = `${COL_W}px`;

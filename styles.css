@@ -14643,3 +14643,7 @@ g:hover > .sl-chrono-bracket { stroke-width: 3; }
 /* Act numbers sit left of their bar, right-aligned to it. */
 .sl-chrono-rbar-label.is-act { transform: translateX(-100%); font-size: 15px; line-height: 18px; font-weight: var(--font-bold); color: var(--text-normal); }
 .sl-chrono-rbar-label.is-active, .sl-chrono-rbar-label:hover { color: var(--text-accent); }
+/* Hovering a line, or a card's lines: thicker, accent, in front; its end cards ringed. */
+.sl-chrono-line-hit { fill: none; stroke: transparent; stroke-width: 10; pointer-events: stroke; }
+.sl-chrono-line.is-hover .sl-chrono-join, .sl-chrono-line.is-hover .sl-chrono-rule { stroke: var(--interactive-accent); stroke-width: 3; opacity: 1; }
+.sl-chrono-card.is-line-end { box-shadow: 0 0 0 2px var(--interactive-accent); }

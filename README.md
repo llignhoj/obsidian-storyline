@@ -68,6 +68,7 @@ Each column is one person's order of events, read top to bottom. Rows line up ac
 | **Grey line between columns** | The same scene in two timelines, on the same row in both. |
 | **Orange (diagonal) line** | The same scene, but it can't sit on the same row in both columns, because the two orders around it differ. |
 | **Dotted line** | A placement rule: *together with* (no arrow) or *before/after* (the arrow points to the later card). |
+| **Bold line, ringed cards** | You're hovering that line (or a card it comes from): the ring marks both ends. The tooltip says what it joins. |
 | **Solid bracket beside a column** | A link between two scenes in this person's timeline. Hover for its type; click to edit. Outer brackets enclose the links nested inside them. |
 | **Dashed bracket** | An open link, left open on purpose: it runs to the end of the column. |
 | **Orange dashed bracket** | An unfinished link: no end scene yet. |
