@@ -702,17 +702,27 @@ export class ChronologyView extends ItemView {
     }
 
     /**
-     * When the Acts filter shows exactly one chapter: that chapter and its neighbours in
-     * reading order (act, then chapter), for the ▲ / ▼ arrows on the Reader's bars.
+     * For the ▲ / ▼ arrows on the Reader's bars. When the Acts filter shows exactly one
+     * chapter: that chapter and its neighbours in reading order (act, then chapter).
+     * Otherwise, when it shows one act (all or some of its chapters): that act and its neighbours.
+     * Each neighbour is [act, chapter], with chapter undefined for a whole act.
      */
-    private chapterStep(): { a: string; c: string; prev: [string, string] | null; next: [string, string] | null } | null {
+    private scopeStep(): ScopeStep | null {
         if (!this.scopeHidden.size) return null;
+        const tree = this.actsAndChapters();
         const pairs: [string, string][] = [];
-        for (const [a, cs] of this.actsAndChapters()) for (const c of cs) if (c !== '') pairs.push([a, c]);
+        for (const [a, cs] of tree) for (const c of cs) if (c !== '') pairs.push([a, c]);
         const shown = pairs.filter(([a, c]) => !this.scopeHidden.has(`a:${a}`) && !this.scopeHidden.has(`c:${c}`));
-        if (shown.length !== 1) return null;
-        const i = pairs.findIndex(([a, c]) => a === shown[0][0] && c === shown[0][1]);
-        return { a: shown[0][0], c: shown[0][1], prev: pairs[i - 1] ?? null, next: pairs[i + 1] ?? null };
+        if (shown.length === 1) {
+            const i = pairs.findIndex(([a, c]) => a === shown[0][0] && c === shown[0][1]);
+            return { kind: 'chapter', a: shown[0][0], c: shown[0][1], prev: pairs[i - 1] ?? null, next: pairs[i + 1] ?? null };
+        }
+        const acts = [...tree.keys()].filter(a => a !== '');
+        const shownActs = acts.filter(a => !this.scopeHidden.has(`a:${a}`) && (tree.get(a) ?? []).some(c => !this.scopeHidden.has(`c:${c}`)));
+        if (shownActs.length !== 1) return null;
+        const i = acts.indexOf(shownActs[0]);
+        const nb = (a: string | undefined): [string, string | undefined] | null => (a === undefined ? null : [a, undefined]);
+        return { kind: 'act', a: shownActs[0], c: undefined, prev: nb(acts[i - 1]), next: nb(acts[i + 1]) };
     }
 
     /**
@@ -721,7 +731,7 @@ export class ChronologyView extends ItemView {
      * only that act or chapter; click again to show everything.
      */
     private renderReaderBars(canvas: HTMLElement, layout: ChronologyLayout, x0: number, rowY: (r: number) => number,
-        step: ReturnType<ChronologyView['chapterStep']> = null): void {
+        step: ScopeStep | null = null): void {
         const cells = layout.cells.filter(c => c.person === READER).sort((a, b) => a.row - b.row);
         // Each card's act and chapter; a folded stub counts only if its scenes share one.
         const keyOf = (id: string): { a: string; c: string } | null => {
@@ -767,32 +777,37 @@ export class ChronologyView extends ItemView {
             }
         };
         const acts = runs(k => k.a);
+        let stepRun: Run | null = null;
         acts.forEach((r, i) => {
             if (r.key === '') return;
+            if (step?.kind === 'act' && r.key === step.a && !stepRun) stepRun = r;
             bar(`is-act${i % 2 ? ' is-alt' : ''}`, x0 - 30, r, r.key, this.actName(r.key), this.scopeOnly(r.key));
         });
         let alt = 0;
-        let stepRun: Run | null = null;
         for (const r of runs(k => `${k.a}\u0001${k.c}`)) {
             const [a, c] = r.key.split('\u0001');
             if (c === '') continue;
-            if (step && a === step.a && c === step.c && !stepRun) stepRun = r;
+            if (step?.kind === 'chapter' && a === step.a && c === step.c && !stepRun) stepRun = r;
             bar(`is-chapter${alt++ % 2 ? ' is-alt' : ''}`, x0 - 14, r, c, `${this.actName(a)} › ${this.chapterName(c)}`, this.scopeOnly(a, c));
         }
-        // One chapter showing: ▲ above its number for the previous chapter, ▼ below its bar for the next.
+        // One chapter (or one act) showing: ▲ above it for the previous one, ▼ below its bar for the next.
         if (step) {
-            const top = stepRun ? rowY(stepRun.from) : rowY(0);
-            const bottom = stepRun ? rowY(stepRun.to) + CARD_H : rowY(0) + CARD_H;
-            const arrow = (to: [string, string] | null, up: boolean, y: number) => {
+            const isAct = step.kind === 'act';
+            const run: Run | null = stepRun;
+            const top = run ? rowY(run.from) : rowY(0);
+            const bottom = run ? rowY(run.to) + CARD_H : rowY(0) + CARD_H;
+            const what = isAct ? 'act' : 'chapter';
+            const arrow = (to: [string, string | undefined] | null, up: boolean, y: number) => {
                 const el = canvas.createDiv({ cls: `sl-chrono-rstep${to ? '' : ' is-disabled'}` });
                 setIcon(el, up ? 'chevron-up' : 'chevron-down');
-                el.style.left = `${x0 - 13}px`;
+                el.style.left = `${isAct ? x0 - 28 : x0 - 13}px`;
                 el.style.top = `${y}px`;
-                if (!to) { setTooltip(el, up ? 'This is the first chapter.' : 'This is the last chapter.', { placement: 'right' }); return; }
-                setTooltip(el, `${up ? 'Previous' : 'Next'}: ${this.actName(to[0])} › ${this.chapterName(to[1])}`, { placement: 'right' });
+                if (!to) { setTooltip(el, `This is the ${up ? 'first' : 'last'} ${what}.`, { placement: 'right' }); return; }
+                const name = to[1] === undefined ? this.actName(to[0]) : `${this.actName(to[0])} › ${this.chapterName(to[1])}`;
+                setTooltip(el, `${up ? 'Previous' : 'Next'} ${what}: ${name}`, { placement: 'right' });
                 el.addEventListener('click', () => this.setScope(this.scopeOnly(to[0], to[1])));
             };
-            arrow(step.prev, true, top - 36);
+            arrow(step.prev, true, isAct ? top - 22 : top - 36);
             arrow(step.next, false, bottom + 3);
         }
     }
@@ -1048,7 +1063,7 @@ export class ChronologyView extends ItemView {
         const width = PAD * 2 + lead + layout.columns.length * COL_W + (layout.columns.length - 1) * gap;
         const colX = (c: number) => PAD + lead + c * (COL_W + gap);
         // Scoped to one chapter with the Reader showing: leave room above for the ▲ arrow.
-        const step = layout.columns[0] === READER ? this.chapterStep() : null;
+        const step = layout.columns[0] === READER ? this.scopeStep() : null;
         const top0 = PAD + (step ? 22 : 0);
         const rowY = (r: number) => top0 + r * ROW_H;
 
@@ -2118,6 +2133,15 @@ export class LinkTypeModal extends Modal {
 }
 
 /** A scene's act and chapter as filter keys; '' when unset. */
+/** The single act or chapter the Acts filter shows, with its neighbours (see scopeStep). */
+type ScopeStep = {
+    kind: 'act' | 'chapter';
+    a: string;
+    c: string | undefined;
+    prev: [string, string | undefined] | null;
+    next: [string, string | undefined] | null;
+};
+
 function actKey(s: Scene): string { return s.act === undefined || s.act === null || s.act === '' ? '' : String(s.act); }
 function chapterKey(s: Scene): string { return s.chapter === undefined || s.chapter === null || s.chapter === '' ? '' : String(s.chapter); }
 
