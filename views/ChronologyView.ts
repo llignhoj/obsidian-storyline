@@ -104,6 +104,10 @@ export class ChronologyView extends ItemView {
     /** A card to scroll to and highlight after the next render (a column was just revealed). */
     /** Line groups touching each card (`person\u0000id`), for lighting a card's lines on hover. */
     private linesByCard = new Map<string, SVGGElement[]>();
+    /** What each line's invisible hit path belongs to. */
+    private lineInfo = new WeakMap<Element, { g: SVGGElement; a: string; b: string }>();
+    /** The one current hover highlight: its key, a top layer of copied lines, and ringed cards. */
+    private lit: { key: string | null; top: SVGGElement | null; cards: HTMLElement[] } = { key: null, top: null, cards: [] };
     private pendingReveal: { from: { person: string; id: string }; targets: Map<string, string> } | null = null;
     /** Per column: the scene IDs inside each placeholder row, for its label and tooltip. */
     private stubRuns = new Map<string, string[]>();
@@ -1120,6 +1124,9 @@ export class ChronologyView extends ItemView {
         // Each line sits in a group with a wide invisible copy to catch the mouse. Hover a line to
         // bring it forward, thicken it and ring the cards at its ends; hover a card to light its lines.
         this.linesByCard.clear();
+        this.lit = { key: null, top: null, cards: [] };
+        canvas.addEventListener('mousemove', e => this.hoverAt(canvas, svg, e.target));
+        canvas.addEventListener('mouseleave', () => this.hoverAt(canvas, svg, null));
         const label = (id: string) => { const sc = this.scenesById.get(id); return sc ? sceneLabel(sc) : id; };
         const addLine = (path: SVGPathElement, a: string, b: string, tip: string) => {
             const g = document.createElementNS(svgNS, 'g');
@@ -1132,10 +1139,7 @@ export class ChronologyView extends ItemView {
             hit.appendChild(t);
             g.append(path, hit);
             svg.appendChild(g);
-            const ends = () => Array.from(canvas.querySelectorAll<HTMLElement>('.sl-chrono-card'))
-                .filter(c => [a, b].includes(`${c.getAttr('data-person') ?? ''}\u0000${c.getAttr('data-id') ?? ''}`));
-            hit.addEventListener('mouseenter', () => { this.lightLine(g, true); for (const c of ends()) c.addClass('is-line-end'); });
-            hit.addEventListener('mouseleave', () => { this.lightLine(g, false); for (const c of ends()) c.removeClass('is-line-end'); });
+            this.lineInfo.set(hit, { g, a, b });
             for (const k of [a, b]) this.linesByCard.set(k, [...(this.linesByCard.get(k) ?? []), g]);
         };
         for (const j of layout.joins) {
@@ -1266,9 +1270,37 @@ export class ChronologyView extends ItemView {
         if (reveal) this.showReveal(newScroll, canvas, headers, reveal, colX, layout.columns);
     }
 
-    /** Highlight a line (and bring it to the front so it isn't hidden under others), or undo it. */
-    private lightLine(g: SVGGElement, on: boolean): void {
-        if (on) { g.parentNode?.appendChild(g); g.classList.add('is-hover'); } else g.classList.remove('is-hover');
+    /**
+     * Hover highlighting, driven from one canvas-wide mousemove so there is only ever one
+     * highlight and it can't get stuck. Over a line: copy it onto a top layer (bold, in front)
+     * and ring its end cards. Over a card: copy all its lines. Anywhere else: clear.
+     * Copies are drawn on their own layer so nothing under the mouse is moved in the DOM.
+     */
+    private hoverAt(canvas: HTMLElement, svg: SVGSVGElement, target: EventTarget | null): void {
+        const el = target instanceof Element ? target : null;
+        const hit = el?.closest('.sl-chrono-line-hit') ?? null;
+        const card = hit ? null : el?.closest<HTMLElement>('.sl-chrono-card') ?? null;
+        let key: string | null = null, lines: SVGGElement[] = [], endKeys: string[] = [];
+        const info = hit ? this.lineInfo.get(hit) : undefined;
+        if (info) { key = `l:${info.a}\u0001${info.b}`; lines = [info.g]; endKeys = [info.a, info.b]; }
+        else if (card) {
+            const k = `${card.getAttr('data-person') ?? ''}\u0000${card.getAttr('data-id') ?? ''}`;
+            lines = this.linesByCard.get(k) ?? [];
+            if (lines.length) key = `c:${k}`;
+        }
+        if (key === this.lit.key) return;
+        this.lit.top?.remove();
+        for (const c of this.lit.cards) c.removeClass('is-line-end');
+        this.lit = { key, top: null, cards: [] };
+        if (!key) return;
+        const top = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+        top.setAttribute('class', 'sl-chrono-line is-hover sl-chrono-line-top');
+        for (const g of lines) { const p = g.firstElementChild; if (p) top.appendChild(p.cloneNode(true)); }
+        svg.appendChild(top);
+        const cards = Array.from(canvas.querySelectorAll<HTMLElement>('.sl-chrono-card'))
+            .filter(c => endKeys.includes(`${c.getAttr('data-person') ?? ''}\u0000${c.getAttr('data-id') ?? ''}`));
+        for (const c of cards) c.addClass('is-line-end');
+        this.lit = { key, top, cards };
     }
 
     /**
@@ -1434,8 +1466,6 @@ export class ChronologyView extends ItemView {
         const card = canvas.createDiv('sl-chrono-card');
         card.setAttr('data-person', person);
         card.setAttr('data-id', id);
-        card.addEventListener('mouseenter', () => { for (const g of this.linesByCard.get(`${person}\u0000${id}`) ?? []) this.lightLine(g, true); });
-        card.addEventListener('mouseleave', () => { for (const g of this.linesByCard.get(`${person}\u0000${id}`) ?? []) this.lightLine(g, false); });
         card.style.left = `${x}px`;
         card.style.top = `${y}px`;
         card.style.width = `${COL_W}px`;

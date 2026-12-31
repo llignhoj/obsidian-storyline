@@ -14647,3 +14647,4 @@ g:hover > .sl-chrono-bracket { stroke-width: 3; }
 .sl-chrono-line-hit { fill: none; stroke: transparent; stroke-width: 10; pointer-events: stroke; }
 .sl-chrono-line.is-hover .sl-chrono-join, .sl-chrono-line.is-hover .sl-chrono-rule { stroke: var(--interactive-accent); stroke-width: 3; opacity: 1; }
 .sl-chrono-card.is-line-end { box-shadow: 0 0 0 2px var(--interactive-accent); }
+.sl-chrono-line-top { pointer-events: none; }
