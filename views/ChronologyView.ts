@@ -89,6 +89,11 @@ export class ChronologyView extends ItemView {
     private focusCol: string | null = null;
     /** Acts and chapters filtered out (`a:<act>`, `c:<chapter>`), read once per render. */
     private scopeHidden = new Set<string>();
+    /** Columns showing in this render, and every column each scene is in: for the hidden-links badge. */
+    private shownNow = new Set<string>();
+    private ownersAll = new Map<string, Set<string>>();
+    /** A card to scroll to and highlight after the next render (a column was just revealed). */
+    private pendingReveal: { person: string; id: string } | null = null;
     /** Per column: the scene IDs inside each placeholder row, for its label and tooltip. */
     private stubRuns = new Map<string, string[]>();
     /** Set while a card or suggestion is being dragged: the columns open up drop slots. */
@@ -364,7 +369,34 @@ export class ChronologyView extends ItemView {
         return typeof raw === 'string' && this.data && raw in this.data.timelines ? raw : null;
     }
 
+    /** Columns added by hand while Focus is on (from a hidden-links badge). Cleared with Focus. */
+    private get focusExtras(): Set<string> {
+        const raw = this.app.loadLocalStorage(`storyline-chronology-focus-extra:${this.sceneManager.activeProject?.filePath ?? ''}`) as unknown;
+        return new Set(Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : []);
+    }
+
+    private setFocusExtras(cols: Set<string>): void {
+        this.app.saveLocalStorage(`storyline-chronology-focus-extra:${this.sceneManager.activeProject?.filePath ?? ''}`, [...cols]);
+    }
+
+    /** Show hidden columns, then scroll to `id` in the first of them. Under Focus they join the focus as extras. */
+    private revealColumns(cols: string[], id: string): void {
+        if (!cols.length) return;
+        this.pendingReveal = { person: cols[0], id };
+        if (this.focus) {
+            const extra = this.focusExtras;
+            for (const c of cols) extra.add(c);
+            this.setFocusExtras(extra);
+            this.render();
+        } else {
+            const hidden = this.getHidden();
+            for (const c of cols) hidden.delete(c);
+            this.setHidden(hidden);
+        }
+    }
+
     private setFocus(person: string | null): void {
+        this.setFocusExtras(new Set());
         this.app.saveLocalStorage(this.focusKey(), person);
         this.expandedRuns.clear();
         this.render();
@@ -467,9 +499,14 @@ export class ChronologyView extends ItemView {
                 if (r.otherPerson === focus) ruled.add(`${r.person}\u0000${r.scene}`);
             }
             const fold = this.focusMode === 'fold';
+            const extras = this.focusExtras;
+            const linkedCols = this.connectedTo(focus);
             for (const p of visible) {
                 if (p === focus) continue;
-                const related = (id: string) => (mine.has(id) || ruled.has(`${p}\u0000${id}`)) && this.inScope(id);
+                // A column added by hand also keeps what it shares with any other showing column.
+                const extra = extras.has(p) && !linkedCols.has(p);
+                const related = (id: string) => (mine.has(id) || ruled.has(`${p}\u0000${id}`)
+                    || (extra && visible.some(q => q !== p && this.ids(q).includes(id)))) && this.inScope(id);
                 out.set(p, fold ? this.foldRuns(p, related, this.scopedIds(p)) : this.scopedIds(p).filter(related));
             }
         }
@@ -769,7 +806,8 @@ export class ChronologyView extends ItemView {
         this.focusCol = focus;
         const linked = focus ? this.connectedTo(focus) : null;
         // Focus decides on its own: the focused column and everything it connects to, hidden or not.
-        const allVisible = people.filter(p => linked ? linked.has(p) : !hidden.has(p));
+        const extras = focus ? this.focusExtras : new Set<string>();
+        const allVisible = people.filter(p => linked ? linked.has(p) || extras.has(p) : !hidden.has(p));
         if (people.length) {
             const shown = people.filter(p => !hidden.has(p)).length;
             const colsBtn = head.createEl('button', { cls: 'sl-chrono-btn' });
@@ -825,6 +863,9 @@ export class ChronologyView extends ItemView {
         const visible = (this.scopeHidden.size && this.focusMode === 'hide') || this.connectionsMode === 'hide'
             ? allVisible.filter(p => p === focus || (shownIds.get(p)?.length ?? 0) > 0) : allVisible;
         const shownCols = new Set(visible);
+        this.shownNow = shownCols;
+        this.ownersAll.clear();
+        for (const p of people) for (const id of this.ids(p)) (this.ownersAll.get(id) ?? this.ownersAll.set(id, new Set()).get(id)!).add(p);
         const rules = this.rules().filter(r => shownCols.has(r.person) && shownCols.has(r.otherPerson)
             && (shownIds.get(r.person)?.includes(r.scene) ?? false) && (shownIds.get(r.otherPerson)?.includes(r.otherScene) ?? false));
         const layout = layoutChronology(visible.map(p => ({ person: p, ids: shownIds.get(p) ?? [] })), rules);
@@ -883,6 +924,9 @@ export class ChronologyView extends ItemView {
                     : i.setTitle(`Focus on ${person}`).setIcon('focus').onClick(() => this.setFocus(person)));
                 menu.addItem(i => i.setTitle('Rename column…').setIcon('pencil').onClick(() => this.pickRename(person)));
                 menu.addItem(i => i.setTitle(`Hide ${person}`).setIcon('eye-off').onClick(() => {
+                    if (this.focus && this.focusExtras.has(person)) {
+                        const extra = this.focusExtras; extra.delete(person); this.setFocusExtras(extra); this.render(); return;
+                    }
                     const next = this.getHidden(); next.add(person); this.setHidden(next);
                 }));
                 menu.showAtMouseEvent(e);
@@ -1080,6 +1124,54 @@ export class ChronologyView extends ItemView {
         });
 
         if (keep) { newScroll.scrollTop = keep.top; newScroll.scrollLeft = keep.left; }
+        const reveal = this.pendingReveal;
+        this.pendingReveal = null;
+        if (reveal) {
+            const el = Array.from(canvas.querySelectorAll<HTMLElement>('.sl-chrono-card'))
+                .find(c => c.getAttr('data-person') === reveal.person && c.getAttr('data-id') === reveal.id);
+            if (el) {
+                el.scrollIntoView({ block: 'center', inline: 'center' });
+                el.addClass('is-revealed');
+                window.setTimeout(() => el.removeClass('is-revealed'), 1800);
+            }
+        }
+    }
+
+    /**
+     * A faint badge on a card that ties into columns that aren't showing: the
+     * same scene in a hidden column, or a placement rule with one. Hover says
+     * who; click to show them.
+     */
+    private renderHiddenLinks(card: HTMLElement, person: string, id: string, hasPin: boolean): void {
+        const why = new Map<string, string[]>();
+        const add = (col: string, reason: string) => { if (!this.shownNow.has(col)) why.set(col, [...(why.get(col) ?? []), reason]); };
+        for (const p of this.ownersAll.get(id) ?? []) if (p !== person) add(p, 'same scene');
+        for (const r of this.rules()) {
+            if (r.person === person && r.scene === id) {
+                const s = this.scenesById.get(r.otherScene);
+                add(r.otherPerson, `${REL_LABEL[r.rel].toLowerCase()} ${s ? sceneLabel(s) : r.otherScene}`);
+            } else if (r.otherPerson === person && r.otherScene === id) {
+                const s = this.scenesById.get(r.scene);
+                add(r.person, `${s ? sceneLabel(s) : r.scene} ${REL_LABEL[r.rel].toLowerCase()} this`);
+            }
+        }
+        if (!why.size) return;
+        const cols = [...why.keys()];
+        const badge = card.createSpan({ cls: `sl-chrono-hidden-links${hasPin ? ' has-pin' : ''}` });
+        setIcon(badge.createSpan({ cls: 'sl-chrono-hidden-links-icon' }), 'eye-off');
+        badge.createSpan({ text: String(cols.length) });
+        setTooltip(badge, `Also tied to ${cols.length === 1 ? 'a hidden column' : `${cols.length} hidden columns`}:\n`
+            + cols.map(c => `${c} (${why.get(c)!.join('; ')})`).join('\n') + '\n\nClick to show.', { placement: 'top' });
+        badge.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const menu = new Menu();
+            for (const c of cols) menu.addItem(i => i.setTitle(`Show ${this.kindLabel(c).toLowerCase()}: ${c}`).setIcon('eye').onClick(() => this.revealColumns([c], id)));
+            if (cols.length > 1) {
+                menu.addSeparator();
+                menu.addItem(i => i.setTitle(`Show all ${cols.length}`).setIcon('eye').onClick(() => this.revealColumns(cols, id)));
+            }
+            menu.showAtMouseEvent(e);
+        });
     }
 
     /** A drop slot, shown only while dragging. */
@@ -1133,6 +1225,8 @@ export class ChronologyView extends ItemView {
         const id = entryId(entry);
         const scene = this.scenesById.get(id);
         const card = canvas.createDiv('sl-chrono-card');
+        card.setAttr('data-person', person);
+        card.setAttr('data-id', id);
         card.style.left = `${x}px`;
         card.style.top = `${y}px`;
         card.style.width = `${COL_W}px`;
@@ -1181,6 +1275,7 @@ export class ChronologyView extends ItemView {
             setIcon(pin, 'pin');
             setTooltip(pin, place.map(pl => this.placeText(pl)).join('\n'));
         }
+        this.renderHiddenLinks(card, person, id, place.length > 0);
 
         const grip = card.createSpan({ cls: 'sl-chrono-grip' });
         setIcon(grip, 'grip-vertical');

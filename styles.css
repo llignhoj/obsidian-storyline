@@ -14613,3 +14613,11 @@ g:hover > .sl-chrono-bracket { stroke-width: 3; }
 .is-kind-arrival .sl-chrono-kind, .is-kind-departure .sl-chrono-kind { color: var(--color-pink); }
 .sl-chrono-rule { fill: none; stroke: var(--text-muted); stroke-width: 1.5; stroke-dasharray: 2 4; stroke-linecap: round; opacity: 0.9; }
 .sl-chrono-rule-tip { fill: var(--text-muted); }
+.sl-chrono-hidden-links { position: absolute; right: 4px; bottom: 3px; display: inline-flex; align-items: center; gap: 2px; padding: 0 3px 0 5px; border-radius: 3px; font-size: 10px; line-height: 14px; color: var(--text-faint); background: inherit; box-shadow: -6px 0 6px -2px var(--background-primary); cursor: pointer; z-index: 2; }
+.sl-chrono-hidden-links.has-pin { right: 20px; }
+.sl-chrono-hidden-links-icon { display: inline-flex; }
+.sl-chrono-hidden-links-icon svg { width: 11px; height: 11px; }
+.sl-chrono-card:hover .sl-chrono-hidden-links { color: var(--text-muted); }
+.sl-chrono-hidden-links:hover { color: var(--text-accent) !important; background: var(--background-modifier-hover); }
+.sl-chrono-card.is-revealed { animation: sl-chrono-reveal 1.8s ease-out; }
+@keyframes sl-chrono-reveal { 0%, 30% { box-shadow: 0 0 0 3px var(--interactive-accent); } 100% { box-shadow: 0 0 0 3px transparent; } }
