@@ -26,7 +26,7 @@ export const READER = 'The Reader';
 
 const COL_W = 240;
 /** Space left of the Reader for its act and chapter bars. */
-const READER_GUTTER = 26;
+const READER_GUTTER = 40;
 const COL_GAP = 72;
 const ROW_H = 58;
 const CARD_H = 46;
@@ -724,8 +724,15 @@ export class ChronologyView extends ItemView {
             el.style.top = `${top}px`;
             el.style.height = `${bottom - top}px`;
             const lab = canvas.createDiv({ cls: `sl-chrono-rbar-label ${cls}`, text: label });
-            lab.style.left = `${x - 3}px`;
-            lab.style.top = `${top - 12}px`;
+            if (cls.startsWith('is-act')) {
+                // Act number: to the left of its bar, level with the top.
+                lab.style.left = `${x - 3}px`;
+                lab.style.top = `${top - 1}px`;
+            } else {
+                // Chapter number: just above its bar.
+                lab.style.left = `${x + 1}px`;
+                lab.style.top = `${top - 16}px`;
+            }
             const active = same(only);
             for (const t of [el, lab]) {
                 if (active) t.addClass('is-active');
@@ -736,13 +743,13 @@ export class ChronologyView extends ItemView {
         const acts = runs(k => k.a);
         acts.forEach((r, i) => {
             if (r.key === '') return;
-            bar(`is-act${i % 2 ? ' is-alt' : ''}`, x0 - 20, r, r.key, this.actName(r.key), this.scopeOnly(r.key));
+            bar(`is-act${i % 2 ? ' is-alt' : ''}`, x0 - 30, r, r.key, this.actName(r.key), this.scopeOnly(r.key));
         });
         let alt = 0;
         for (const r of runs(k => `${k.a}\u0001${k.c}`)) {
             const [a, c] = r.key.split('\u0001');
             if (c === '') continue;
-            bar(`is-chapter${alt++ % 2 ? ' is-alt' : ''}`, x0 - 11, r, c, `${this.actName(a)} › ${this.chapterName(c)}`, this.scopeOnly(a, c));
+            bar(`is-chapter${alt++ % 2 ? ' is-alt' : ''}`, x0 - 14, r, c, `${this.actName(a)} › ${this.chapterName(c)}`, this.scopeOnly(a, c));
         }
     }
 
