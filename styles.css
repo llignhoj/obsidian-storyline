@@ -14619,5 +14619,11 @@ g:hover > .sl-chrono-bracket { stroke-width: 3; }
 .sl-chrono-hidden-links-icon svg { width: 11px; height: 11px; }
 .sl-chrono-card:hover .sl-chrono-hidden-links { color: var(--text-muted); }
 .sl-chrono-hidden-links:hover { color: var(--text-accent) !important; background: var(--background-modifier-hover); }
-.sl-chrono-card.is-revealed { animation: sl-chrono-reveal 1.8s ease-out; }
-@keyframes sl-chrono-reveal { 0%, 30% { box-shadow: 0 0 0 3px var(--interactive-accent); } 100% { box-shadow: 0 0 0 3px transparent; } }
+.sl-chrono-card.is-revealed { animation: sl-chrono-reveal 2.4s ease-out; }
+.sl-chrono-card.is-reveal-origin { animation: sl-chrono-origin 2.4s ease-out; }
+.sl-chrono-colhead.is-revealed { animation: sl-chrono-head 2.4s ease-out; border-radius: var(--radius-s); }
+.sl-chrono-col-flash { position: absolute; top: 0; bottom: 0; border-radius: var(--radius-m); background: var(--interactive-accent); opacity: 0; pointer-events: none; z-index: 0; animation: sl-chrono-band 2.4s ease-out; }
+@keyframes sl-chrono-reveal { 0%, 40% { box-shadow: 0 0 0 3px var(--interactive-accent); } 100% { box-shadow: 0 0 0 3px transparent; } }
+@keyframes sl-chrono-origin { 0%, 40% { box-shadow: 0 0 0 3px var(--text-muted); } 100% { box-shadow: 0 0 0 3px transparent; } }
+@keyframes sl-chrono-head { 0%, 40% { background: color-mix(in srgb, var(--interactive-accent) 22%, transparent); } 100% { background: transparent; } }
+@keyframes sl-chrono-band { 0%, 40% { opacity: 0.12; } 100% { opacity: 0; } }

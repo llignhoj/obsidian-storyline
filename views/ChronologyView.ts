@@ -93,7 +93,7 @@ export class ChronologyView extends ItemView {
     private shownNow = new Set<string>();
     private ownersAll = new Map<string, Set<string>>();
     /** A card to scroll to and highlight after the next render (a column was just revealed). */
-    private pendingReveal: { person: string; id: string } | null = null;
+    private pendingReveal: { from: { person: string; id: string }; targets: Map<string, string> } | null = null;
     /** Per column: the scene IDs inside each placeholder row, for its label and tooltip. */
     private stubRuns = new Map<string, string[]>();
     /** Set while a card or suggestion is being dragged: the columns open up drop slots. */
@@ -379,10 +379,14 @@ export class ChronologyView extends ItemView {
         this.app.saveLocalStorage(`storyline-chronology-focus-extra:${this.sceneManager.activeProject?.filePath ?? ''}`, [...cols]);
     }
 
-    /** Show hidden columns, then scroll to `id` in the first of them. Under Focus they join the focus as extras. */
-    private revealColumns(cols: string[], id: string): void {
+    /**
+     * Show hidden columns, keeping the card they were revealed from (`from`)
+     * centred and marking what's new: `targets` maps each column to the
+     * scene in it that ties back. Under Focus they join the focus as extras.
+     */
+    private revealColumns(cols: string[], from: { person: string; id: string }, targets: Map<string, string>): void {
         if (!cols.length) return;
-        this.pendingReveal = { person: cols[0], id };
+        this.pendingReveal = { from, targets: new Map(cols.map(c => [c, targets.get(c) ?? from.id])) };
         if (this.focus) {
             const extra = this.focusExtras;
             for (const c of cols) extra.add(c);
@@ -909,6 +913,7 @@ export class ChronologyView extends ItemView {
         headers.style.width = `${width}px`;
         layout.columns.forEach((person, c) => {
             const h = headers.createDiv(`sl-chrono-colhead${person === focus ? ' is-focus' : ''}`);
+            h.setAttr('data-person', person);
             h.style.left = `${colX(c)}px`;
             h.style.width = `${COL_W}px`;
             const top = h.createDiv('sl-chrono-colhead-top');
@@ -1126,14 +1131,71 @@ export class ChronologyView extends ItemView {
         if (keep) { newScroll.scrollTop = keep.top; newScroll.scrollLeft = keep.left; }
         const reveal = this.pendingReveal;
         this.pendingReveal = null;
-        if (reveal) {
-            const el = Array.from(canvas.querySelectorAll<HTMLElement>('.sl-chrono-card'))
-                .find(c => c.getAttr('data-person') === reveal.person && c.getAttr('data-id') === reveal.id);
-            if (el) {
-                el.scrollIntoView({ block: 'center', inline: 'center' });
-                el.addClass('is-revealed');
-                window.setTimeout(() => el.removeClass('is-revealed'), 1800);
-            }
+        if (reveal) this.showReveal(newScroll, canvas, headers, reveal, colX, layout.columns);
+    }
+
+    /**
+     * After revealing columns: centre the card we came from (and, if they fit,
+     * the new cards with it), and briefly highlight it, the new cards and the
+     * new columns, so you can see what arrived and where you were.
+     */
+    private showReveal(scroll: HTMLElement, canvas: HTMLElement, headers: HTMLElement,
+        reveal: { from: { person: string; id: string }; targets: Map<string, string> },
+        colX: (c: number) => number, columns: string[]): void {
+        const cards = Array.from(canvas.querySelectorAll<HTMLElement>('.sl-chrono-card'));
+        const find = (person: string, id: string) => cards.find(c => c.getAttr('data-person') === person && c.getAttr('data-id') === id);
+        const origin = find(reveal.from.person, reveal.from.id);
+        const arrived = [...reveal.targets].map(([p, id]) => find(p, id)).filter((x): x is HTMLElement => !!x);
+        const flash = (el: HTMLElement, cls: string) => {
+            el.addClass(cls);
+            window.setTimeout(() => el.removeClass(cls), 2400);
+        };
+        // Centre on the card we came from; widen to include the new cards when they fit on screen.
+        const anchor = origin ?? arrived[0];
+        if (anchor) {
+            const view = scroll.getBoundingClientRect();
+            const boxes = [anchor, ...arrived].map(el => el.getBoundingClientRect());
+            const left = Math.min(...boxes.map(b => b.left)), right = Math.max(...boxes.map(b => b.right));
+            const a = anchor.getBoundingClientRect();
+            const midX = right - left <= view.width - 40 ? (left + right) / 2 : (a.left + a.right) / 2;
+            scroll.scrollLeft += midX - (view.left + view.width / 2);
+            scroll.scrollTop += (a.top + a.bottom) / 2 - (view.top + view.height / 2);
+        }
+        if (origin) flash(origin, 'is-reveal-origin');
+        for (const el of arrived) flash(el, 'is-revealed');
+        // Too far apart to show both: say where the new card is, with a link to jump there and back.
+        const view = scroll.getBoundingClientRect();
+        const offscreen = arrived.filter(el => {
+            const b = el.getBoundingClientRect();
+            return b.right < view.left || b.left > view.right || b.bottom < view.top || b.top > view.bottom;
+        });
+        if (offscreen.length && origin) {
+            const frag = createFragment();
+            const names = offscreen.map(el => el.getAttr('data-person') ?? '');
+            frag.appendText(`Showing ${names.join(' and ')}, off screen. `);
+            const go = frag.createEl('a', { text: 'Jump to it', href: '#' });
+            frag.appendText(' · ');
+            const back = frag.createEl('a', { text: 'Back', href: '#' });
+            const jump = (el: HTMLElement, cls: string) => (e: MouseEvent) => {
+                e.preventDefault();
+                e.stopPropagation(); // keep the notice open, so you can go there and back
+                el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
+                el.removeClass(cls);
+                window.setTimeout(() => flash(el, cls), 50);
+            };
+            go.addEventListener('click', jump(offscreen[0], 'is-revealed'));
+            back.addEventListener('click', jump(origin, 'is-reveal-origin'));
+            new Notice(frag, 8000);
+        }
+        for (const person of reveal.targets.keys()) {
+            const c = columns.indexOf(person);
+            if (c < 0) continue;
+            const band = canvas.createDiv('sl-chrono-col-flash');
+            band.style.left = `${colX(c) - 6}px`;
+            band.style.width = `${COL_W + 12}px`;
+            window.setTimeout(() => band.remove(), 2400);
+            const head = Array.from(headers.querySelectorAll<HTMLElement>('.sl-chrono-colhead')).find(h => h.getAttr('data-person') === person);
+            if (head) flash(head, 'is-revealed');
         }
     }
 
@@ -1144,15 +1206,20 @@ export class ChronologyView extends ItemView {
      */
     private renderHiddenLinks(card: HTMLElement, person: string, id: string, hasPin: boolean): void {
         const why = new Map<string, string[]>();
-        const add = (col: string, reason: string) => { if (!this.shownNow.has(col)) why.set(col, [...(why.get(col) ?? []), reason]); };
-        for (const p of this.ownersAll.get(id) ?? []) if (p !== person) add(p, 'same scene');
+        const target = new Map<string, string>(); // column -> the scene in it that ties back
+        const add = (col: string, reason: string, scene: string) => {
+            if (this.shownNow.has(col)) return;
+            why.set(col, [...(why.get(col) ?? []), reason]);
+            if (!target.has(col) || scene === id) target.set(col, scene);
+        };
+        for (const p of this.ownersAll.get(id) ?? []) if (p !== person) add(p, 'same scene', id);
         for (const r of this.rules()) {
             if (r.person === person && r.scene === id) {
                 const s = this.scenesById.get(r.otherScene);
-                add(r.otherPerson, `${REL_LABEL[r.rel].toLowerCase()} ${s ? sceneLabel(s) : r.otherScene}`);
+                add(r.otherPerson, `${REL_LABEL[r.rel].toLowerCase()} ${s ? sceneLabel(s) : r.otherScene}`, r.otherScene);
             } else if (r.otherPerson === person && r.otherScene === id) {
                 const s = this.scenesById.get(r.scene);
-                add(r.person, `${s ? sceneLabel(s) : r.scene} ${REL_LABEL[r.rel].toLowerCase()} this`);
+                add(r.person, `${s ? sceneLabel(s) : r.scene} ${REL_LABEL[r.rel].toLowerCase()} this`, r.scene);
             }
         }
         if (!why.size) return;
@@ -1165,10 +1232,11 @@ export class ChronologyView extends ItemView {
         badge.addEventListener('click', (e) => {
             e.stopPropagation();
             const menu = new Menu();
-            for (const c of cols) menu.addItem(i => i.setTitle(`Show ${this.kindLabel(c).toLowerCase()}: ${c}`).setIcon('eye').onClick(() => this.revealColumns([c], id)));
+            const from = { person, id };
+            for (const c of cols) menu.addItem(i => i.setTitle(`Show ${this.kindLabel(c).toLowerCase()}: ${c}`).setIcon('eye').onClick(() => this.revealColumns([c], from, target)));
             if (cols.length > 1) {
                 menu.addSeparator();
-                menu.addItem(i => i.setTitle(`Show all ${cols.length}`).setIcon('eye').onClick(() => this.revealColumns(cols, id)));
+                menu.addItem(i => i.setTitle(`Show all ${cols.length}`).setIcon('eye').onClick(() => this.revealColumns(cols, from, target)));
             }
             menu.showAtMouseEvent(e);
         });
