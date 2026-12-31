@@ -12,7 +12,7 @@ import {
     CHRONOLOGY_CHANGED_EVENT, ChronologyData, ChronologyEntry, ChronologyLink, ChronologyPlace, PlaceRel, compactEntry,
     emptyChronology, entryId, entryNote, entryPlace, renameColumn,
 } from '../services/ChronologyManifest';
-import { PlaceRule, layoutChronology, orderCrossings, outOfOrder } from '../utils/chronologyLayout';
+import { ChronologyLayout, PlaceRule, layoutChronology, orderCrossings, outOfOrder } from '../utils/chronologyLayout';
 import { LinkSpan, linkSpansFor, overlappingSpans } from '../utils/chronologyLinks';
 
 const REL_LABEL: Record<PlaceRel, string> = { before: 'Happened before', after: 'Happened after', with: 'Happened together with' };
@@ -25,6 +25,8 @@ const REL_LABEL: Record<PlaceRel, string> = { before: 'Happened before', after: 
 export const READER = 'The Reader';
 
 const COL_W = 240;
+/** Space left of the Reader for its act and chapter bars. */
+const READER_GUTTER = 26;
 const COL_GAP = 72;
 const ROW_H = 58;
 const CARD_H = 46;
@@ -680,6 +682,70 @@ export class ChronologyView extends ItemView {
         return label ? `Chapter ${c} · ${label}` : `Chapter ${c}`;
     }
 
+    /** The Acts-filter setting that shows only act `a` (and only chapter `c` in it, if given). */
+    private scopeOnly(a: string, c?: string): Set<string> {
+        const tree = this.actsAndChapters();
+        const out = new Set([...tree.keys()].filter(x => x !== a).map(x => `a:${x}`));
+        if (c !== undefined) for (const x of new Set([...tree.values()].flat())) if (x !== c) out.add(`c:${x}`);
+        return out;
+    }
+
+    /**
+     * Act and chapter bars down the Reader's left edge: an outer bar per act and
+     * an inner bar per chapter, over the Reader cards showing. Click one to show
+     * only that act or chapter; click again to show everything.
+     */
+    private renderReaderBars(canvas: HTMLElement, layout: ChronologyLayout, x0: number, rowY: (r: number) => number): void {
+        const cells = layout.cells.filter(c => c.person === READER).sort((a, b) => a.row - b.row);
+        // Each card's act and chapter; a folded stub counts only if its scenes share one.
+        const keyOf = (id: string): { a: string; c: string } | null => {
+            const ids = id.startsWith(STUB) ? this.stubRuns.get(id) ?? [] : [id];
+            const ks = ids.map(i => this.scenesById.get(i)).filter((x): x is Scene => !!x).map(s => ({ a: actKey(s), c: chapterKey(s) }));
+            if (!ks.length) return null;
+            return { a: ks.every(k => k.a === ks[0].a) ? ks[0].a : '\u0000', c: ks.every(k => k.a === ks[0].a && k.c === ks[0].c) ? ks[0].c : '\u0000' };
+        };
+        type Run = { key: string; from: number; to: number; n: number };
+        const runs = (pick: (k: { a: string; c: string }) => string): Run[] => {
+            const out: Run[] = [];
+            for (const cell of cells) {
+                const k = keyOf(cell.id);
+                const key = k ? pick(k) : '\u0000';
+                const last = out[out.length - 1];
+                if (last && last.key === key) { last.to = cell.row; last.n++; } else out.push({ key, from: cell.row, to: cell.row, n: 1 });
+            }
+            return out.filter(r => !r.key.includes('\u0000'));
+        };
+        const current = [...this.getScope()].sort().join('|');
+        const same = (s: Set<string>) => [...s].sort().join('|') === current;
+        const bar = (cls: string, x: number, r: Run, label: string, tip: string, only: Set<string>) => {
+            const top = rowY(r.from), bottom = rowY(r.to) + CARD_H;
+            const el = canvas.createDiv(`sl-chrono-rbar ${cls}`);
+            el.style.left = `${x}px`;
+            el.style.top = `${top}px`;
+            el.style.height = `${bottom - top}px`;
+            const lab = canvas.createDiv({ cls: `sl-chrono-rbar-label ${cls}`, text: label });
+            lab.style.left = `${x - 3}px`;
+            lab.style.top = `${top - 12}px`;
+            const active = same(only);
+            for (const t of [el, lab]) {
+                if (active) t.addClass('is-active');
+                setTooltip(t, `${tip}\n${r.n} card${r.n === 1 ? '' : 's'} here.\n\nClick to ${active ? 'show every act again' : 'show only this'}.`, { placement: 'right' });
+                t.addEventListener('click', () => this.setScope(active ? new Set() : only));
+            }
+        };
+        const acts = runs(k => k.a);
+        acts.forEach((r, i) => {
+            if (r.key === '') return;
+            bar(`is-act${i % 2 ? ' is-alt' : ''}`, x0 - 20, r, r.key, this.actName(r.key), this.scopeOnly(r.key));
+        });
+        let alt = 0;
+        for (const r of runs(k => `${k.a}\u0001${k.c}`)) {
+            const [a, c] = r.key.split('\u0001');
+            if (c === '') continue;
+            bar(`is-chapter${alt++ % 2 ? ' is-alt' : ''}`, x0 - 11, r, c, `${this.actName(a)} › ${this.chapterName(c)}`, this.scopeOnly(a, c));
+        }
+    }
+
     private showScopeMenu(e: MouseEvent): void {
         const hidden = this.getScope();
         const tree = this.actsAndChapters();
@@ -926,8 +992,10 @@ export class ChronologyView extends ItemView {
         const maxTrack = Math.max(-1, ...[...spansByPerson.values()].flat().map(sp => sp.track));
         const brRoom = maxTrack < 0 ? 0 : 10 + maxTrack * TRACK_W;
         const gap = COL_GAP + Math.max(0, brRoom - 24);
-        const width = PAD * 2 + brRoom + layout.columns.length * COL_W + (layout.columns.length - 1) * gap;
-        const colX = (c: number) => PAD + brRoom + c * (COL_W + gap);
+        // Room on the left: link brackets, or the Reader's act and chapter bars.
+        const lead = Math.max(brRoom, layout.columns[0] === READER ? READER_GUTTER : 0);
+        const width = PAD * 2 + lead + layout.columns.length * COL_W + (layout.columns.length - 1) * gap;
+        const colX = (c: number) => PAD + lead + c * (COL_W + gap);
         const rowY = (r: number) => PAD + r * ROW_H;
 
         // Column headers (sticky) with suggestion trays.
@@ -1154,6 +1222,7 @@ export class ChronologyView extends ItemView {
             }
         });
 
+        if (layout.columns[0] === READER) this.renderReaderBars(canvas, layout, colX(0), rowY);
         if (keep) { newScroll.scrollTop = keep.top; newScroll.scrollLeft = keep.left; }
         const reveal = this.pendingReveal;
         this.pendingReveal = null;

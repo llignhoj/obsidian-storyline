@@ -14631,3 +14631,13 @@ g:hover > .sl-chrono-bracket { stroke-width: 3; }
 @keyframes sl-chrono-origin { 0%, 40% { box-shadow: 0 0 0 3px var(--text-muted); } 100% { box-shadow: 0 0 0 3px transparent; } }
 @keyframes sl-chrono-head { 0%, 40% { background: color-mix(in srgb, var(--interactive-accent) 22%, transparent); } 100% { background: transparent; } }
 @keyframes sl-chrono-band { 0%, 40% { opacity: 0.12; } 100% { opacity: 0; } }
+/* The Reader's act (outer) and chapter (inner) bars. Coloured and rounded, no ticks: not link brackets. */
+.sl-chrono-rbar { position: absolute; border-radius: 3px; cursor: pointer; z-index: 1; }
+.sl-chrono-rbar.is-act { width: 5px; background: color-mix(in srgb, var(--interactive-accent) 55%, transparent); }
+.sl-chrono-rbar.is-act.is-alt { background: color-mix(in srgb, var(--interactive-accent) 28%, transparent); }
+.sl-chrono-rbar.is-chapter { width: 3px; background: color-mix(in srgb, var(--text-muted) 55%, transparent); }
+.sl-chrono-rbar.is-chapter.is-alt { background: color-mix(in srgb, var(--text-muted) 25%, transparent); }
+.sl-chrono-rbar:hover, .sl-chrono-rbar.is-active { background: var(--interactive-accent); }
+.sl-chrono-rbar-label { position: absolute; font-size: 9px; line-height: 11px; color: var(--text-faint); cursor: pointer; z-index: 1; white-space: nowrap; }
+.sl-chrono-rbar-label.is-act { color: var(--text-accent); font-weight: var(--font-semibold); }
+.sl-chrono-rbar-label.is-active, .sl-chrono-rbar-label:hover { color: var(--text-accent); }
