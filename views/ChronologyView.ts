@@ -405,6 +405,11 @@ export class ChronologyView extends ItemView {
      */
     private revealColumns(cols: string[], from: { person: string; id: string }, targets: Map<string, string>): void {
         if (!cols.length) return;
+        // Say so if a column still can't show (another filter keeps it out), rather than doing nothing.
+        window.setTimeout(() => {
+            const missing = cols.filter(c => !this.shownNow.has(c));
+            if (missing.length) new Notice(`${missing.join(' and ')} can't show with the current filters (Acts, Connections only or Focus).`);
+        }, 0);
         this.pendingReveal = { from, targets: new Map(cols.map(c => [c, targets.get(c) ?? from.id])) };
         if (this.focus) {
             const extra = this.focusExtras;
@@ -1310,7 +1315,8 @@ export class ChronologyView extends ItemView {
         const why = new Map<string, string[]>();
         const target = new Map<string, string>(); // column -> the scene in it that ties back
         const add = (col: string, reason: string, scene: string) => {
-            if (this.shownNow.has(col)) return;
+            // Only ties you could see by showing the column: not to scenes the Acts filter hides.
+            if (this.shownNow.has(col) || !this.inScope(scene)) return;
             why.set(col, [...(why.get(col) ?? []), reason]);
             if (!target.has(col) || scene === id) target.set(col, scene);
         };
