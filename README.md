@@ -71,7 +71,7 @@ Each column is one person's order of events, read top to bottom. Rows line up ac
 | **Orange dashed bracket** | An unfinished link: no end scene yet. |
 | **Lightbulb count in a header** | Suggestions: scenes that name this person in `characters` or as POV but aren't in their timeline. |
 | **+ between cards** | Hover to add a scene at that point. |
-| **Dashed "· N scenes ·" stub** | Connections only is on: N scenes in a row that connect to nothing are folded up. Hover for their titles; click to open the run. |
+| **Dashed "· N scenes ·" stub** | Connections only, Focus or Acts is folding: N scenes in a row are folded up. Hover for their titles; click to open the run. |
 
 Inactive scenes that aren't marked `offpage` look like ordinary cards; they only appear if someone's timeline includes them.
 
