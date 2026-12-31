@@ -77,7 +77,7 @@ Each column is one person's order of events, read top to bottom. Rows line up ac
 
 Inactive scenes that aren't marked `offpage` look like ordinary cards; they only appear if someone's timeline includes them.
 
-The **errors · notes** button opens the checks. Errors are things that are wrong in the file. Notes are things worth knowing, which may be exactly what you intend: with time travel, a crossing or an opposite-order link is often the point. Dismiss a note you've confirmed with the **×** on its row (hover); it's stored in `chronology.json` and comes back if what the note says changes. **Show dismissed** lists them, with **Restore**.
+The **errors · notes** button opens the checks. Errors are things that are wrong in the file. Notes are things worth knowing, which may be exactly what you intend: with time travel, a crossing or an opposite-order link is often the point. Dismiss a note you've confirmed with the **×** at the start of its row (the row under the mouse is highlighted); it's stored in `chronology.json` and comes back if what the note says changes. **Show dismissed** lists them, with **Restore**.
 
 ### StoryLineReview *(new)*
 
