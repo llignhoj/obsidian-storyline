@@ -17,6 +17,13 @@ import { LinkSpan, linkSpansFor, overlappingSpans } from '../utils/chronologyLin
 
 const REL_LABEL: Record<PlaceRel, string> = { before: 'Happened before', after: 'Happened after', with: 'Happened together with' };
 
+/**
+ * The Reader: a read-only column holding the book's reading order (StoryLine's
+ * act, chapter and sequence), minus inactive scenes, which the reader never sees.
+ * It isn't stored in chronology.json.
+ */
+export const READER = 'The Reader';
+
 const COL_W = 240;
 const COL_GAP = 72;
 const ROW_H = 58;
@@ -133,8 +140,17 @@ export class ChronologyView extends ItemView {
     // ── Data helpers ───────────────────────────────────
 
     private ids(person: string): string[] {
+        if (person === READER) return this.readerIds;
         return (this.data?.timelines[person] ?? []).map(entryId);
     }
+
+    /** A column's entries: the stored list, or the reading order for the Reader. */
+    private entriesOf(person: string): ChronologyEntry[] {
+        return person === READER ? this.readerIds : this.data?.timelines[person] ?? [];
+    }
+
+    /** The reading order, active scenes only. Refreshed each render. */
+    private readerIds: string[] = [];
 
     private isOffpage(scene: Scene): boolean {
         const fm = this.app.metadataCache.getCache(scene.filePath)?.frontmatter as Record<string, unknown> | undefined;
@@ -319,6 +335,7 @@ export class ChronologyView extends ItemView {
 
     /** What a column is, for menus: Person, Place, Item, Organisation, … */
     private kindLabel(person: string): string {
+        if (person === READER) return 'Reading order';
         const cat = (this.entity(person)?.category ?? 'character').toLowerCase();
         if (cat === 'character' || cat === 'characters') return 'Person';
         if (cat === 'location' || cat === 'locations') return 'Place';
@@ -366,7 +383,7 @@ export class ChronologyView extends ItemView {
     /** The column in focus, if any. Remembered per project on this device. */
     private get focus(): string | null {
         const raw = this.app.loadLocalStorage(this.focusKey()) as unknown;
-        return typeof raw === 'string' && this.data && raw in this.data.timelines ? raw : null;
+        return typeof raw === 'string' && this.data && (raw in this.data.timelines || raw === READER) ? raw : null;
     }
 
     /** Columns added by hand while Focus is on (from a hidden-links badge). Cleared with Focus. */
@@ -519,7 +536,7 @@ export class ChronologyView extends ItemView {
 
     /** Whether a column shows only some of its cards, so reordering and gaps are off. */
     private isPartial(person: string): boolean {
-        return this.connectionsOnly || this.scopeHidden.size > 0 || (!!this.focusCol && person !== this.focusCol);
+        return person === READER || this.connectionsOnly || this.scopeHidden.size > 0 || (!!this.focusCol && person !== this.focusCol);
     }
 
     private baseDisplayIds(visible: string[]): Map<string, string[]> {
@@ -531,7 +548,9 @@ export class ChronologyView extends ItemView {
             return out;
         }
         const owners = new Map<string, Set<string>>();
-        for (const p of visible) for (const id of this.ids(p)) (owners.get(id) ?? owners.set(id, new Set()).get(id)!).add(p);
+        // The Reader has every active scene, so it doesn't make a scene connected; its own cards
+        // stay when they're in any other showing column.
+        for (const p of visible) if (p !== READER) for (const id of this.ids(p)) (owners.get(id) ?? owners.set(id, new Set()).get(id)!).add(p);
         const linkEnds = new Set<string>();
         for (const l of this.data.links) for (const p of l.people) { linkEnds.add(`${p}\u0000${l.from}`); if (l.to) linkEnds.add(`${p}\u0000${l.to}`); }
         const ruled = new Set<string>();
@@ -544,7 +563,7 @@ export class ChronologyView extends ItemView {
         }
         for (const p of visible) {
             // Connected: shared with another visible column, the end of a link, or in a placement rule.
-            const keep = (id: string) => this.inScope(id) && ((owners.get(id)?.size ?? 0) > 1
+            const keep = (id: string) => this.inScope(id) && ((owners.get(id)?.size ?? 0) > (p === READER ? 0 : 1)
                 || linkEnds.has(`${p}\u0000${id}`) || ruled.has(`${p}\u0000${id}`));
             out.set(p, this.connectionsMode === 'hide' ? this.scopedIds(p).filter(keep) : this.foldRuns(p, keep, this.scopedIds(p)));
         }
@@ -637,7 +656,7 @@ export class ChronologyView extends ItemView {
     /** Acts, each with its chapters, among the scenes in any timeline. */
     private actsAndChapters(): Map<string, string[]> {
         const acts = new Map<string, Set<string>>();
-        for (const p of Object.keys(this.data?.timelines ?? {})) {
+        for (const p of [...Object.keys(this.data?.timelines ?? {}), READER]) {
             for (const id of this.ids(p)) {
                 const s = this.scenesById.get(id);
                 if (!s) continue;
@@ -780,6 +799,7 @@ export class ChronologyView extends ItemView {
 
         this.scenesById.clear();
         for (const s of this.sceneManager.getAllScenes()) if (s.id) this.scenesById.set(s.id, s);
+        this.readerIds = orderedScenes(this.sceneManager).filter(s => !!s.id && !s.inactive && !s.corkboardNote).map(s => s.id!);
 
         const error = this.plugin.chronology.getLoadError();
         if (error) {
@@ -811,14 +831,16 @@ export class ChronologyView extends ItemView {
         const linked = focus ? this.connectedTo(focus) : null;
         // Focus decides on its own: the focused column and everything it connects to, hidden or not.
         const extras = focus ? this.focusExtras : new Set<string>();
-        const allVisible = people.filter(p => linked ? linked.has(p) || extras.has(p) : !hidden.has(p));
+        // Every column, the Reader last. Focus brings the Reader along unless it's hidden in Columns.
+        const columns = people.length ? [...people, READER] : people;
+        const allVisible = columns.filter(p => linked ? linked.has(p) || extras.has(p) || (p === READER && !hidden.has(p)) : !hidden.has(p));
         if (people.length) {
-            const shown = people.filter(p => !hidden.has(p)).length;
+            const shown = columns.filter(p => !hidden.has(p)).length;
             const colsBtn = head.createEl('button', { cls: 'sl-chrono-btn' });
             setIcon(colsBtn.createSpan({ cls: 'sl-chrono-btn-icon' }), hidden.size ? 'eye-off' : 'eye');
-            colsBtn.createSpan({ text: hidden.size ? `Columns ${shown}/${people.length}` : 'Columns' });
+            colsBtn.createSpan({ text: hidden.size ? `Columns ${shown}/${columns.length}` : 'Columns' });
             setTooltip(colsBtn, focus ? 'Show or hide columns. Focus is on, so it decides what shows until you clear it.' : 'Show or hide columns: people, places, items…');
-            colsBtn.addEventListener('click', (e) => this.showColumnsMenu(e, people));
+            colsBtn.addEventListener('click', (e) => this.showColumnsMenu(e, columns));
 
             const focusBtn = head.createEl('button', { cls: `sl-chrono-btn${focus ? ' is-open' : ''}` });
             setIcon(focusBtn.createSpan({ cls: 'sl-chrono-btn-icon' }), 'focus');
@@ -826,7 +848,7 @@ export class ChronologyView extends ItemView {
             setTooltip(focusBtn, focus
                 ? `Showing ${focus}, and in the ${allVisible.length - 1} column${allVisible.length === 2 ? '' : 's'} it connects to, only the scenes that relate to it; the rest are ${this.focusMode === 'fold' ? 'folded' : 'left out'}. Click to change or clear.`
                 : 'Pick a column to see only it and what relates to it in other columns.');
-            focusBtn.addEventListener('click', (e) => this.showFocusMenu(e, people));
+            focusBtn.addEventListener('click', (e) => this.showFocusMenu(e, columns));
         }
         this.scopeHidden = this.getScope();
         if (people.length) {
@@ -927,7 +949,7 @@ export class ChronologyView extends ItemView {
                 menu.addItem(i => person === focus
                     ? i.setTitle('Clear focus').setIcon('x').onClick(() => this.setFocus(null))
                     : i.setTitle(`Focus on ${person}`).setIcon('focus').onClick(() => this.setFocus(person)));
-                menu.addItem(i => i.setTitle('Rename column…').setIcon('pencil').onClick(() => this.pickRename(person)));
+                if (person !== READER) menu.addItem(i => i.setTitle('Rename column…').setIcon('pencil').onClick(() => this.pickRename(person)));
                 menu.addItem(i => i.setTitle(`Hide ${person}`).setIcon('eye-off').onClick(() => {
                     if (this.focus && this.focusExtras.has(person)) {
                         const extra = this.focusExtras; extra.delete(person); this.setFocusExtras(extra); this.render(); return;
@@ -936,6 +958,10 @@ export class ChronologyView extends ItemView {
                 }));
                 menu.showAtMouseEvent(e);
             });
+            if (person === READER) {
+                setTooltip(top, 'The Reader: the book\'s reading order from StoryLine, without inactive scenes. Read-only here; reorder scenes in StoryLine.');
+                return;
+            }
             const add = top.createEl('button', { cls: 'sl-chrono-add-btn' });
             setIcon(add, 'plus');
             setTooltip(add, `Add a scene to ${person}'s timeline`);
@@ -1080,7 +1106,7 @@ export class ChronologyView extends ItemView {
 
         // Cards and add-gaps.
         layout.columns.forEach((person, c) => {
-            const list = this.data!.timelines[person];
+            const list = this.entriesOf(person);
             const cells = layout.cells.filter(x => x.person === person).sort((a, b) => a.index - b.index);
             // Gap before each card and one after the last.
             const gapRows: { row: number; index: number }[] = cells.filter(cell => !cell.id.startsWith(STUB)).map((cell, k) => ({
@@ -1104,7 +1130,7 @@ export class ChronologyView extends ItemView {
                 this.makeDropTarget(empty, person, 0);
                 return;
             }
-            if (this.dragging) {
+            if (this.dragging && person !== READER) {
                 // Slots only where this column has no card, so nothing moves.
                 // A slot inserts after the column's cards above it.
                 const taken = new Set(cells.map(x => x.row));
@@ -1263,6 +1289,7 @@ export class ChronologyView extends ItemView {
     private renderAvatar(parent: HTMLElement, person: string): void {
         const char = this.entity(person);
         const el = parent.createDiv('sl-chrono-avatar');
+        if (person === READER) { el.addClass('is-thing', 'is-icon'); setIcon(el, 'book-open'); return; }
         if (char && char.category !== 'character') el.addClass('is-thing');
         const initials = () => {
             el.empty();
@@ -1348,6 +1375,22 @@ export class ChronologyView extends ItemView {
         const grip = card.createSpan({ cls: 'sl-chrono-grip' });
         setIcon(grip, 'grip-vertical');
         setTooltip(grip, 'Drag to reorder');
+        if (person === READER) {
+            // Read-only: the order comes from StoryLine.
+            grip.hide();
+            card.draggable = false;
+            card.addEventListener('contextmenu', (e) => {
+                e.preventDefault();
+                if (!scene) return;
+                const menu = new Menu();
+                menu.addItem(i => i.setTitle('Open scene').setIcon('file-text').onClick(() => {
+                    const file = this.app.vault.getAbstractFileByPath(scene.filePath);
+                    if (file instanceof TFile) void this.app.workspace.getLeaf('tab').openFile(file);
+                }));
+                menu.showAtMouseEvent(e);
+            });
+            return;
+        }
         const remove = card.createSpan({ cls: 'sl-chrono-remove' });
         setIcon(remove, 'x');
         setTooltip(remove, `Remove from ${person}'s timeline (the scene itself is kept)`);
