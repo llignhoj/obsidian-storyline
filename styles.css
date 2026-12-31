@@ -14648,3 +14648,8 @@ g:hover > .sl-chrono-bracket { stroke-width: 3; }
 .sl-chrono-line.is-hover .sl-chrono-join, .sl-chrono-line.is-hover .sl-chrono-rule { stroke: var(--interactive-accent); stroke-width: 3; opacity: 1; }
 .sl-chrono-card.is-line-end { box-shadow: 0 0 0 2px var(--interactive-accent); }
 .sl-chrono-line-top { pointer-events: none; }
+.sl-chrono-rstep { position: absolute; width: 18px; height: 18px; transform: translateX(-50%); display: flex; align-items: center; justify-content: center; border-radius: 4px; background: var(--background-primary); color: var(--text-muted); cursor: pointer; z-index: 3; }
+.sl-chrono-rstep svg { width: 16px; height: 16px; }
+.sl-chrono-rstep:hover { color: var(--text-on-accent); background: var(--interactive-accent); }
+.sl-chrono-rstep.is-disabled { opacity: 0.3; cursor: default; }
+.sl-chrono-rstep.is-disabled:hover { color: var(--text-muted); background: var(--background-primary); }

@@ -702,11 +702,26 @@ export class ChronologyView extends ItemView {
     }
 
     /**
+     * When the Acts filter shows exactly one chapter: that chapter and its neighbours in
+     * reading order (act, then chapter), for the ▲ / ▼ arrows on the Reader's bars.
+     */
+    private chapterStep(): { a: string; c: string; prev: [string, string] | null; next: [string, string] | null } | null {
+        if (!this.scopeHidden.size) return null;
+        const pairs: [string, string][] = [];
+        for (const [a, cs] of this.actsAndChapters()) for (const c of cs) if (c !== '') pairs.push([a, c]);
+        const shown = pairs.filter(([a, c]) => !this.scopeHidden.has(`a:${a}`) && !this.scopeHidden.has(`c:${c}`));
+        if (shown.length !== 1) return null;
+        const i = pairs.findIndex(([a, c]) => a === shown[0][0] && c === shown[0][1]);
+        return { a: shown[0][0], c: shown[0][1], prev: pairs[i - 1] ?? null, next: pairs[i + 1] ?? null };
+    }
+
+    /**
      * Act and chapter bars down the Reader's left edge: an outer bar per act and
      * an inner bar per chapter, over the Reader cards showing. Click one to show
      * only that act or chapter; click again to show everything.
      */
-    private renderReaderBars(canvas: HTMLElement, layout: ChronologyLayout, x0: number, rowY: (r: number) => number): void {
+    private renderReaderBars(canvas: HTMLElement, layout: ChronologyLayout, x0: number, rowY: (r: number) => number,
+        step: ReturnType<ChronologyView['chapterStep']> = null): void {
         const cells = layout.cells.filter(c => c.person === READER).sort((a, b) => a.row - b.row);
         // Each card's act and chapter; a folded stub counts only if its scenes share one.
         const keyOf = (id: string): { a: string; c: string } | null => {
@@ -757,10 +772,28 @@ export class ChronologyView extends ItemView {
             bar(`is-act${i % 2 ? ' is-alt' : ''}`, x0 - 30, r, r.key, this.actName(r.key), this.scopeOnly(r.key));
         });
         let alt = 0;
+        let stepRun: Run | null = null;
         for (const r of runs(k => `${k.a}\u0001${k.c}`)) {
             const [a, c] = r.key.split('\u0001');
             if (c === '') continue;
+            if (step && a === step.a && c === step.c && !stepRun) stepRun = r;
             bar(`is-chapter${alt++ % 2 ? ' is-alt' : ''}`, x0 - 14, r, c, `${this.actName(a)} › ${this.chapterName(c)}`, this.scopeOnly(a, c));
+        }
+        // One chapter showing: ▲ above its number for the previous chapter, ▼ below its bar for the next.
+        if (step) {
+            const top = stepRun ? rowY(stepRun.from) : rowY(0);
+            const bottom = stepRun ? rowY(stepRun.to) + CARD_H : rowY(0) + CARD_H;
+            const arrow = (to: [string, string] | null, up: boolean, y: number) => {
+                const el = canvas.createDiv({ cls: `sl-chrono-rstep${to ? '' : ' is-disabled'}` });
+                setIcon(el, up ? 'chevron-up' : 'chevron-down');
+                el.style.left = `${x0 - 13}px`;
+                el.style.top = `${y}px`;
+                if (!to) { setTooltip(el, up ? 'This is the first chapter.' : 'This is the last chapter.', { placement: 'right' }); return; }
+                setTooltip(el, `${up ? 'Previous' : 'Next'}: ${this.actName(to[0])} › ${this.chapterName(to[1])}`, { placement: 'right' });
+                el.addEventListener('click', () => this.setScope(this.scopeOnly(to[0], to[1])));
+            };
+            arrow(step.prev, true, top - 36);
+            arrow(step.next, false, bottom + 3);
         }
     }
 
@@ -1014,7 +1047,10 @@ export class ChronologyView extends ItemView {
         const lead = Math.max(brRoom, layout.columns[0] === READER ? READER_GUTTER : 0);
         const width = PAD * 2 + lead + layout.columns.length * COL_W + (layout.columns.length - 1) * gap;
         const colX = (c: number) => PAD + lead + c * (COL_W + gap);
-        const rowY = (r: number) => PAD + r * ROW_H;
+        // Scoped to one chapter with the Reader showing: leave room above for the ▲ arrow.
+        const step = layout.columns[0] === READER ? this.chapterStep() : null;
+        const top0 = PAD + (step ? 22 : 0);
+        const rowY = (r: number) => top0 + r * ROW_H;
 
         // Column headers (sticky) with suggestion trays.
         const headers = newScroll.createDiv('sl-chrono-headers');
@@ -1263,7 +1299,7 @@ export class ChronologyView extends ItemView {
             }
         });
 
-        if (layout.columns[0] === READER) this.renderReaderBars(canvas, layout, colX(0), rowY);
+        if (layout.columns[0] === READER) this.renderReaderBars(canvas, layout, colX(0), rowY, step);
         if (keep) { newScroll.scrollTop = keep.top; newScroll.scrollLeft = keep.left; }
         const reveal = this.pendingReveal;
         this.pendingReveal = null;
