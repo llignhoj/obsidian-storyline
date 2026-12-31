@@ -259,7 +259,11 @@ function permutations<T>(items: T[]): T[][] {
     return out;
 }
 
-export function layoutChronology(timelines: TimelineInput[], rules: PlaceRule[] = []): ChronologyLayout {
+/**
+ * `pinLeft`: a column that always goes first (the Reader). The others are
+ * arranged as usual, around the longest of them, for the fewest crossings.
+ */
+export function layoutChronology(timelines: TimelineInput[], rules: PlaceRule[] = [], pinLeft?: string): ChronologyLayout {
     const { rows, anchor, rejected } = computeRows(timelines, rules);
     const cellsByPerson = new Map<string, Map<string, number>>();
     for (const t of timelines) {
@@ -268,23 +272,30 @@ export function layoutChronology(timelines: TimelineInput[], rules: PlaceRule[] 
         cellsByPerson.set(t.person, ys);
     }
 
-    const people = timelines.map(t => t.person);
-    let columns = people.slice();
+    const all = timelines.map(t => t.person);
+    const pinned = pinLeft && all.includes(pinLeft) ? pinLeft : null;
+    const people = all.filter(p => p !== pinned);
+    const head = pinned ? [pinned] : [];
+    // The middle column: the longest one that isn't pinned.
+    const len = new Map(timelines.map(t => [t.person, unique(t.ids).length] as const));
+    const middle = anchor && anchor !== pinned ? anchor
+        : people.slice().sort((a, b) => (len.get(b) ?? 0) - (len.get(a) ?? 0))[0] ?? null;
+    let columns = head.concat(people);
     let best = Infinity;
-    if (anchor && people.length > 1) {
-        const others = people.filter(p => p !== anchor);
+    if (middle && people.length > 1) {
+        const others = people.filter(p => p !== middle);
         const k = people.length;
         const mids = Array.from(new Set([Math.floor((k - 1) / 2), Math.ceil((k - 1) / 2)]));
         const perms = others.length <= 7 ? permutations(others) : [others];
         for (const perm of perms) {
             for (const m of mids) {
-                const arr = perm.slice(0, m).concat([anchor], perm.slice(m));
+                const arr = head.concat(perm.slice(0, m), [middle], perm.slice(m));
                 const c = countCrossings(segmentsFor(arr, cellsByPerson));
                 if (c < best) { best = c; columns = arr; }
             }
         }
     } else {
-        best = 0;
+        best = countCrossings(segmentsFor(columns, cellsByPerson));
     }
 
     const cells: LayoutCell[] = [];

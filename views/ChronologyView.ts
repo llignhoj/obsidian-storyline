@@ -894,7 +894,7 @@ export class ChronologyView extends ItemView {
         for (const p of people) for (const id of this.ids(p)) (this.ownersAll.get(id) ?? this.ownersAll.set(id, new Set()).get(id)!).add(p);
         const rules = this.rules().filter(r => shownCols.has(r.person) && shownCols.has(r.otherPerson)
             && (shownIds.get(r.person)?.includes(r.scene) ?? false) && (shownIds.get(r.otherPerson)?.includes(r.otherScene) ?? false));
-        const layout = layoutChronology(visible.map(p => ({ person: p, ids: shownIds.get(p) ?? [] })), rules);
+        const layout = layoutChronology(visible.map(p => ({ person: p, ids: shownIds.get(p) ?? [] })), rules, READER);
         this.renderChecks(head, people, layout.rejected);
         if (this.linking) {
             const l = this.linking;
