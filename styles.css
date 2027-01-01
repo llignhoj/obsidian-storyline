@@ -185,8 +185,7 @@ body.theme-dark {
 .story-line-location-container,
 .story-line-codex-container,
 .story-line-stats-container,
-.story-line-manuscript-container,
-.sl-chrono-filters {
+.story-line-manuscript-container {
     --sc-card-bg: var(--background-secondary);
     --sc-card-hover: var(--background-modifier-hover);
     --sc-card-border: var(--background-modifier-border);
@@ -11035,8 +11034,7 @@ body.theme-dark .location-field-input.dropdown {
    Manuscript View
    ═══════════════════════════════════════════════════════════ */
 
-.story-line-manuscript-container,
-.sl-chrono-filters {
+.story-line-manuscript-container {
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -14658,3 +14656,4 @@ g:hover > .sl-chrono-bracket { stroke-width: 3; }
 .sl-chrono-container > .sl-chrono-filters { flex: 0 0 auto; }
 .sl-chrono-filters .story-line-sort { display: none; }
 .sl-chrono-filters .story-line-filter-panel { max-height: 45vh; overflow: auto; }
+.sl-chrono-filters { --sc-card-border: var(--background-modifier-border); --sc-text: var(--text-normal); --sc-text-muted: var(--text-muted); --sc-text-faint: var(--text-faint); --sc-accent: var(--interactive-accent); }
