@@ -33,6 +33,10 @@ export class FiltersComponent {
     private onChange: (filter: SceneFilter, sort: SortConfig) => void;
     private onFocusModeChange?: FocusModeCallback;
     private visible = false;
+    /** What "Clear all filters" resets to. Views that show inactive scenes by default set `{ activeState: 'all' }`. */
+    clearTo: SceneFilter = {};
+    /** Called after every render with the top bar, so a view can add its own controls. */
+    onRender?: (bar: HTMLElement) => void;
 
     constructor(
         container: HTMLElement,
@@ -196,6 +200,13 @@ export class FiltersComponent {
         filterPanel.setCssStyles({ display: this.visible ? 'block' : 'none' });
 
         this.renderFilterPanel(filterPanel);
+        this.onRender?.(topBar);
+    }
+
+    /** Replace the filter from outside (chips re-render; the panel stays open or closed). */
+    setFilter(filter: SceneFilter): void {
+        this.currentFilter = cloneSceneFilter(filter);
+        this.render();
     }
 
     /**
@@ -513,7 +524,7 @@ export class FiltersComponent {
             text: 'Clear all filters',
         });
         clearBtn.addEventListener('click', () => {
-            this.currentFilter = {};
+            this.currentFilter = cloneSceneFilter(this.clearTo);
             this.render(); // Re-render to reset chip states
             this.emitChange();
         });
@@ -526,8 +537,10 @@ export class FiltersComponent {
     }
 
     private updateFilterToggle(toggleBtn: HTMLElement): void {
-        const activeCount = Object.values(this.currentFilter).filter(value =>
+        const base = this.clearTo as Record<string, unknown>;
+        const activeCount = Object.entries(this.currentFilter).filter(([key, value]) =>
             value !== undefined && value !== '' && (!Array.isArray(value) || value.length > 0)
+            && JSON.stringify(value) !== JSON.stringify(base[key])
         ).length;
         toggleBtn.toggleClass('has-filter', activeCount > 0);
         toggleBtn.setAttribute('title', activeCount > 0

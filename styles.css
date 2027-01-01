@@ -185,7 +185,8 @@ body.theme-dark {
 .story-line-location-container,
 .story-line-codex-container,
 .story-line-stats-container,
-.story-line-manuscript-container {
+.story-line-manuscript-container,
+.sl-chrono-filters {
     --sc-card-bg: var(--background-secondary);
     --sc-card-hover: var(--background-modifier-hover);
     --sc-card-border: var(--background-modifier-border);
@@ -11034,7 +11035,8 @@ body.theme-dark .location-field-input.dropdown {
    Manuscript View
    ═══════════════════════════════════════════════════════════ */
 
-.story-line-manuscript-container {
+.story-line-manuscript-container,
+.sl-chrono-filters {
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -14653,3 +14655,6 @@ g:hover > .sl-chrono-bracket { stroke-width: 3; }
 .sl-chrono-rstep:hover { color: var(--text-on-accent); background: var(--interactive-accent); }
 .sl-chrono-rstep.is-disabled { opacity: 0.3; cursor: default; }
 .sl-chrono-rstep.is-disabled:hover { color: var(--text-muted); background: var(--background-primary); }
+.sl-chrono-container > .sl-chrono-filters { flex: 0 0 auto; }
+.sl-chrono-filters .story-line-sort { display: none; }
+.sl-chrono-filters .story-line-filter-panel { max-height: 45vh; overflow: auto; }

@@ -2,7 +2,8 @@
 import { App, FuzzySuggestModal, ItemView, Menu, Modal, Notice, TFile, WorkspaceLeaf, setIcon, setTooltip } from 'obsidian';
 import type SceneCardsPlugin from '../main';
 import type { SceneManager } from '../services/SceneManager';
-import type { Scene } from '../models/Scene';
+import type { Scene, SceneFilter } from '../models/Scene';
+import { FiltersComponent, cloneSceneFilter } from '../components/Filters';
 import { CHRONOLOGY_VIEW_TYPE } from '../constants';
 import { renderViewSwitcher } from '../components/ViewSwitcher';
 import { applyMobileClass } from '../components/MobileAdapter';
@@ -96,8 +97,12 @@ export class ChronologyView extends ItemView {
     private expandedRuns = new Set<string>();
     /** The focused column for the render in progress (see `focus`). */
     private focusCol: string | null = null;
-    /** Acts and chapters filtered out (`a:<act>`, `c:<chapter>`), read once per render. */
-    private scopeHidden = new Set<string>();
+    /** Whether the scene filter narrows anything, and the scenes it lets through (set once per render). */
+    private filtering = false;
+    private filteredIds = new Set<string>();
+    /** StoryLine's filter bar and panel. Its host survives re-renders so the panel and search keep their state. */
+    private filtersComp: FiltersComponent | null = null;
+    private filterHost: HTMLElement | null = null;
     /** Columns showing in this render, and every column each scene is in: for the hidden-links badge. */
     private shownNow = new Set<string>();
     private ownersAll = new Map<string, Set<string>>();
@@ -414,7 +419,7 @@ export class ChronologyView extends ItemView {
         // Say so if a column still can't show (another filter keeps it out), rather than doing nothing.
         window.setTimeout(() => {
             const missing = cols.filter(c => !this.shownNow.has(c));
-            if (missing.length) new Notice(`${missing.join(' and ')} can't show with the current filters (Acts, Connections only or Focus).`);
+            if (missing.length) new Notice(`${missing.join(' and ')} can't show with the current filters (the scene filter, Connections only or Focus).`);
         }, 0);
         this.pendingReveal = { from, targets: new Map(cols.map(c => [c, targets.get(c) ?? from.id])) };
         if (this.focus) {
@@ -447,33 +452,51 @@ export class ChronologyView extends ItemView {
         this.render();
     }
 
-    private scopeKey(): string {
-        return `storyline-chronology-scope:${this.sceneManager.activeProject?.filePath ?? ''}`;
+    private filterKey(): string {
+        return `storyline-chronology-filter:${this.sceneManager.activeProject?.filePath ?? ''}`;
     }
 
-    /** Acts and chapters left out of the view. Remembered per project on this device. */
-    private getScope(): Set<string> {
-        const raw = this.app.loadLocalStorage(this.scopeKey()) as unknown;
-        return new Set(Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : []);
+    /**
+     * The scene filter (StoryLine's: act, chapter, status, POV, characters, location, tags, Kind…).
+     * Remembered per project on this device. Defaults to showing inactive scenes too, since
+     * off-page beats are inactive. An old Acts-menu setting is turned into act and chapter lists once.
+     */
+    private getFilter(): SceneFilter {
+        const raw = this.app.loadLocalStorage(this.filterKey()) as unknown;
+        if (raw && typeof raw === 'object' && !Array.isArray(raw)) return cloneSceneFilter(raw);
+        const filter: SceneFilter = { activeState: 'all' };
+        const oldKey = `storyline-chronology-scope:${this.sceneManager.activeProject?.filePath ?? ''}`;
+        const old = this.app.loadLocalStorage(oldKey) as unknown;
+        if (Array.isArray(old) && old.length) {
+            const hidden = new Set(old.filter((x): x is string => typeof x === 'string'));
+            const tree = this.actsAndChapters();
+            const acts = [...tree.keys()].filter(a => !hidden.has(`a:${a}`));
+            const chapters = [...new Set([...tree.values()].flat())].filter(c => !hidden.has(`c:${c}`));
+            if (acts.length < tree.size) filter.act = acts;
+            if (chapters.some(c => hidden.has(`c:${c}`)) || [...hidden].some(h => h.startsWith('c:'))) filter.chapter = chapters;
+        }
+        this.app.saveLocalStorage(this.filterKey(), filter);
+        this.app.saveLocalStorage(oldKey, null);
+        return filter;
     }
 
-    private setScope(hidden: Set<string>): void {
-        this.app.saveLocalStorage(this.scopeKey(), [...hidden]);
+    /** Save the filter and redraw. From the bars or arrows, also update the filter panel's chips. */
+    private setFilter(filter: SceneFilter, fromPanel = false): void {
+        this.app.saveLocalStorage(this.filterKey(), cloneSceneFilter(filter));
         this.expandedRuns.clear();
+        if (!fromPanel) this.filtersComp?.setFilter(filter);
         this.render();
     }
 
-    /** Whether a scene's act and chapter are both shown. Unknown IDs always are. */
+    /** Whether a scene passes the filter. Unknown IDs always do. */
     private inScope(id: string): boolean {
-        if (!this.scopeHidden.size) return true;
-        const s = this.scenesById.get(id);
-        if (!s) return true;
-        return !this.scopeHidden.has(`a:${actKey(s)}`) && !this.scopeHidden.has(`c:${chapterKey(s)}`);
+        if (!this.filtering || !this.scenesById.has(id)) return true;
+        return this.filteredIds.has(id);
     }
 
     /** A column's IDs before the other filters: in Hide mode, without the out-of-scope ones. */
     private scopedIds(p: string): string[] {
-        return this.scopeHidden.size && this.focusMode === 'hide' ? this.ids(p).filter(id => this.inScope(id)) : this.ids(p);
+        return this.filtering && this.focusMode === 'hide' ? this.ids(p).filter(id => this.inScope(id)) : this.ids(p);
     }
 
     /** Columns tied to this one: a shared scene, a link shown for both, or a placement rule between them. */
@@ -549,14 +572,14 @@ export class ChronologyView extends ItemView {
 
     /** Whether a column shows only some of its cards, so reordering and gaps are off. */
     private isPartial(person: string): boolean {
-        return person === READER || this.connectionsOnly || this.scopeHidden.size > 0 || (!!this.focusCol && person !== this.focusCol);
+        return person === READER || this.connectionsOnly || this.filtering || (!!this.focusCol && person !== this.focusCol);
     }
 
     private baseDisplayIds(visible: string[]): Map<string, string[]> {
         const out = new Map<string, string[]>();
         this.stubRuns.clear();
         if (!this.connectionsOnly || !this.data) {
-            const fold = this.scopeHidden.size > 0 && this.focusMode === 'fold';
+            const fold = this.filtering && this.focusMode === 'fold';
             for (const p of visible) out.set(p, fold ? this.foldRuns(p, id => this.inScope(id)) : this.scopedIds(p));
             return out;
         }
@@ -693,32 +716,39 @@ export class ChronologyView extends ItemView {
         return label ? `Chapter ${c} · ${label}` : `Chapter ${c}`;
     }
 
-    /** The Acts-filter setting that shows only act `a` (and only chapter `c` in it, if given). */
-    private scopeOnly(a: string, c?: string): Set<string> {
-        const tree = this.actsAndChapters();
-        const out = new Set([...tree.keys()].filter(x => x !== a).map(x => `a:${x}`));
-        if (c !== undefined) for (const x of new Set([...tree.values()].flat())) if (x !== c) out.add(`c:${x}`);
-        return out;
+    /** The current filter narrowed to act `a` (and chapter `c`, if given); its other settings are kept. */
+    private scopeOnly(a: string, c?: string): SceneFilter {
+        const f = this.getFilter();
+        return { ...f, act: [a], chapter: c === undefined ? undefined : [c] };
+    }
+
+    /** The current filter without its act and chapter choices. */
+    private scopeAll(): SceneFilter {
+        return { ...this.getFilter(), act: undefined, chapter: undefined };
     }
 
     /**
-     * For the ▲ / ▼ arrows on the Reader's bars. When the Acts filter shows exactly one
+     * For the ▲ / ▼ arrows on the Reader's bars. When the filter's acts and chapters allow exactly one
      * chapter: that chapter and its neighbours in reading order (act, then chapter).
      * Otherwise, when it shows one act (all or some of its chapters): that act and its neighbours.
      * Each neighbour is [act, chapter], with chapter undefined for a whole act.
      */
     private scopeStep(): ScopeStep | null {
-        if (!this.scopeHidden.size) return null;
+        const f = this.getFilter();
+        const actSel = f.act?.map(String) ?? [], chSel = f.chapter?.map(String) ?? [];
+        if (!actSel.length && !chSel.length) return null;
+        const actOk = (a: string) => !actSel.length || actSel.includes(a);
+        const chOk = (c: string) => !chSel.length || chSel.includes(c);
         const tree = this.actsAndChapters();
         const pairs: [string, string][] = [];
         for (const [a, cs] of tree) for (const c of cs) if (c !== '') pairs.push([a, c]);
-        const shown = pairs.filter(([a, c]) => !this.scopeHidden.has(`a:${a}`) && !this.scopeHidden.has(`c:${c}`));
+        const shown = pairs.filter(([a, c]) => actOk(a) && chOk(c));
         if (shown.length === 1) {
             const i = pairs.findIndex(([a, c]) => a === shown[0][0] && c === shown[0][1]);
             return { kind: 'chapter', a: shown[0][0], c: shown[0][1], prev: pairs[i - 1] ?? null, next: pairs[i + 1] ?? null };
         }
         const acts = [...tree.keys()].filter(a => a !== '');
-        const shownActs = acts.filter(a => !this.scopeHidden.has(`a:${a}`) && (tree.get(a) ?? []).some(c => !this.scopeHidden.has(`c:${c}`)));
+        const shownActs = acts.filter(a => actOk(a) && (tree.get(a) ?? []).some(chOk));
         if (shownActs.length !== 1) return null;
         const i = acts.indexOf(shownActs[0]);
         const nb = (a: string | undefined): [string, string | undefined] | null => (a === undefined ? null : [a, undefined]);
@@ -751,9 +781,10 @@ export class ChronologyView extends ItemView {
             }
             return out.filter(r => !r.key.includes('\u0000'));
         };
-        const current = [...this.getScope()].sort().join('|');
-        const same = (s: Set<string>) => [...s].sort().join('|') === current;
-        const bar = (cls: string, x: number, r: Run, label: string, tip: string, only: Set<string>) => {
+        const cur = this.getFilter();
+        const list = (v?: (string | number)[]) => (v ?? []).map(String).sort().join('|');
+        const same = (s: SceneFilter) => list(s.act) === list(cur.act) && list(s.chapter) === list(cur.chapter);
+        const bar = (cls: string, x: number, r: Run, label: string, tip: string, only: SceneFilter) => {
             const top = rowY(r.from), bottom = rowY(r.to) + CARD_H;
             const el = canvas.createDiv(`sl-chrono-rbar ${cls}`);
             el.style.left = `${x}px`;
@@ -773,7 +804,7 @@ export class ChronologyView extends ItemView {
             for (const t of [el, lab]) {
                 if (active) t.addClass('is-active');
                 setTooltip(t, `${tip}\n${r.n} card${r.n === 1 ? '' : 's'} here.\n\nClick to ${active ? 'show every act again' : 'show only this'}.`, { placement: 'right' });
-                t.addEventListener('click', () => this.setScope(active ? new Set() : only));
+                t.addEventListener('click', () => this.setFilter(active ? this.scopeAll() : only));
             }
         };
         const acts = runs(k => k.a);
@@ -805,51 +836,47 @@ export class ChronologyView extends ItemView {
                 if (!to) { setTooltip(el, `This is the ${up ? 'first' : 'last'} ${what}.`, { placement: 'right' }); return; }
                 const name = to[1] === undefined ? this.actName(to[0]) : `${this.actName(to[0])} › ${this.chapterName(to[1])}`;
                 setTooltip(el, `${up ? 'Previous' : 'Next'} ${what}: ${name}`, { placement: 'right' });
-                el.addEventListener('click', () => this.setScope(this.scopeOnly(to[0], to[1])));
+                el.addEventListener('click', () => this.setFilter(this.scopeOnly(to[0], to[1])));
             };
             arrow(step.prev, true, isAct ? top - 22 : top - 36);
             arrow(step.next, false, bottom + 3);
         }
     }
 
-    private showScopeMenu(e: MouseEvent): void {
-        const hidden = this.getScope();
-        const tree = this.actsAndChapters();
-        const allChapters = [...new Set([...tree.values()].flat())];
-        const mode = this.focusMode;
-        const menu = new Menu();
-        menu.addItem(i => i.setTitle('Show all').setIcon('eye').onClick(() => this.setScope(new Set())));
-        menu.addItem(i => i.setTitle('Show only…').setIcon('filter').onClick(() => {
-            const options: { label: string; hide: Set<string> }[] = [];
-            for (const [a, chs] of tree) {
-                options.push({ label: this.actName(a), hide: new Set([...tree.keys()].filter(x => x !== a).map(x => `a:${x}`)) });
-                for (const c of chs) {
-                    options.push({ label: `${this.actName(a)} › ${this.chapterName(c)}`, hide: new Set([
-                        ...[...tree.keys()].filter(x => x !== a).map(x => `a:${x}`),
-                        ...allChapters.filter(x => x !== c).map(x => `c:${x}`),
-                    ]) });
+    /**
+     * StoryLine's own filter bar (search, Active/All/Inactive, and the filter panel with status,
+     * act, chapter, POV, characters, location, tags, Kind and presets), under the Chronology's
+     * toolbar. Built once per project and kept across renders. A Hide / Fold switch is added to
+     * its bar: what happens to scenes the filter leaves out (shared with Focus).
+     */
+    private renderFilterBar(container: HTMLElement, head: HTMLElement, filter: SceneFilter, show: boolean): void {
+        const project = this.sceneManager.activeProject?.filePath ?? '';
+        if (!this.filterHost || this.filterHost.dataset.project !== project) {
+            this.filterHost?.remove();
+            this.filterHost = container.createDiv('sl-chrono-filters');
+            this.filterHost.dataset.project = project;
+            const comp = new FiltersComponent(this.filterHost, this.sceneManager,
+                (f) => this.setFilter(f, true), this.plugin, undefined, filter);
+            comp.clearTo = { activeState: 'all' };
+            comp.onRender = (bar) => {
+                const sw = bar.createDiv('story-line-active-filter sl-chrono-filter-mode');
+                setTooltip(sw, 'Scenes the filter leaves out: hide them, or fold them into a "… more" stub. Shared with Focus.');
+                for (const [mode, label] of [['hide', 'Hide'], ['fold', 'Fold']] as const) {
+                    const b = sw.createEl('button', { cls: `story-line-active-filter-btn${this.focusMode === mode ? ' is-active' : ''}`, text: label });
+                    b.addEventListener('click', () => {
+                        sw.querySelectorAll('button').forEach(x => x.removeClass('is-active'));
+                        b.addClass('is-active');
+                        this.setFocusMode(mode);
+                    });
                 }
-            }
-            const labels = options.map(o => o.label);
-            new StringPickModal(this.app, labels, 'Show only this act or chapter…', (label) => this.setScope(options[labels.indexOf(label)].hide)).open();
-        }));
-        menu.addSeparator();
-        menu.addItem(i => i.setTitle('Hide other scenes').setChecked(mode === 'hide').onClick(() => this.setFocusMode('hide')));
-        menu.addItem(i => i.setTitle('Fold other scenes').setChecked(mode === 'fold').onClick(() => this.setFocusMode('fold')));
-        const toggle = (key: string) => () => {
-            const next = this.getScope();
-            if (next.has(key)) next.delete(key); else next.add(key);
-            this.setScope(next);
-        };
-        for (const [a, chs] of tree) {
-            menu.addSeparator();
-            menu.addItem(i => i.setTitle(this.actName(a)).setChecked(!hidden.has(`a:${a}`)).onClick(toggle(`a:${a}`)));
-            if (hidden.has(`a:${a}`)) continue;
-            for (const c of chs) {
-                menu.addItem(i => i.setTitle(`\u2003${this.chapterName(c)}`).setChecked(!hidden.has(`c:${c}`)).onClick(toggle(`c:${c}`)));
-            }
+            };
+            comp.render();
+            this.filtersComp = comp;
         }
-        menu.showAtMouseEvent(e);
+        if (this.filterHost.parentElement !== container) head.after(this.filterHost);
+        else if (head.nextElementSibling !== this.filterHost) container.insertBefore(head, this.filterHost);
+        this.filterHost.toggle(show);
+        this.filterHost.querySelectorAll('.sl-chrono-filter-mode button').forEach((b, i) => b.toggleClass('is-active', (i === 0) === (this.focusMode === 'hide')));
     }
 
     /** Scenes in no one's timeline, in reading order. */
@@ -920,11 +947,14 @@ export class ChronologyView extends ItemView {
         const container = this.containerEl.children[1] as HTMLElement;
         const scroll = container.querySelector('.sl-chrono-scroll');
         const keep = scroll ? { top: scroll.scrollTop, left: scroll.scrollLeft } : null;
-        container.empty();
+        // Keep the filter bar's element (it holds the open panel and the search box's focus).
+        for (const ch of Array.from(container.children)) if (ch !== this.filterHost) ch.remove();
         container.addClass('sl-chrono-container');
         applyMobileClass(container);
 
         const toolbar = container.createDiv('story-line-toolbar');
+        if (this.filterHost?.parentElement === container) container.insertBefore(toolbar, this.filterHost);
+        this.filterHost?.hide();
         const titleRow = toolbar.createDiv('story-line-title-row');
         titleRow.createEl('h3', { cls: 'story-line-view-title', text: 'StoryLine' });
         renderViewSwitcher(toolbar, CHRONOLOGY_VIEW_TYPE, this.plugin, this.leaf);
@@ -982,19 +1012,10 @@ export class ChronologyView extends ItemView {
                 : 'Pick a column to see only it and what relates to it in other columns.');
             focusBtn.addEventListener('click', (e) => this.showFocusMenu(e, columns));
         }
-        this.scopeHidden = this.getScope();
-        if (people.length) {
-            const scoped = this.scopeHidden.size > 0;
-            const tree = this.actsAndChapters();
-            const shownActs = [...tree.keys()].filter(a => !this.scopeHidden.has(`a:${a}`));
-            const scopeBtn = head.createEl('button', { cls: `sl-chrono-btn${scoped ? ' is-open' : ''}` });
-            setIcon(scopeBtn.createSpan({ cls: 'sl-chrono-btn-icon' }), 'book-open');
-            scopeBtn.createSpan({ text: !scoped ? 'Acts' : shownActs.length === 1 ? this.actName(shownActs[0]).replace(/ · .*/, '') + (tree.get(shownActs[0])!.some(c => this.scopeHidden.has(`c:${c}`)) ? ', some chapters' : '') : `Acts ${shownActs.length}/${tree.size}` });
-            setTooltip(scopeBtn, scoped
-                ? `Showing only some acts or chapters; the rest are ${this.focusMode === 'fold' ? 'folded' : 'left out'}. Click to change.`
-                : 'Show only some acts or chapters.');
-            scopeBtn.addEventListener('click', (e) => this.showScopeMenu(e));
-        }
+        const filter = this.getFilter();
+        this.filtering = isFiltering(filter);
+        this.filteredIds = new Set(this.filtering
+            ? this.sceneManager.queryService.getFilteredScenes(filter).map(sc => sc.id).filter((x): x is string => !!x) : []);
         const connBtn = head.createEl('button', { cls: `sl-chrono-btn${this.connectionsOnly ? ' is-open' : ''}` });
         setIcon(connBtn.createSpan({ cls: 'sl-chrono-btn-icon' }), 'spline');
         const cmode = this.connectionsMode;
@@ -1016,9 +1037,11 @@ export class ChronologyView extends ItemView {
         setTooltip(unplacedBtn, 'Scenes in no one\'s timeline');
         unplacedBtn.addEventListener('click', () => { this.unplacedOpen = !this.unplacedOpen; this.render(); });
 
+        this.renderFilterBar(container, head, filter, !!people.length);
+
         const shownIds = this.displayIds(allVisible);
         // Hiding scenes (Acts in Hide mode, or Connections only: hide): a column left with nothing drops out.
-        const visible = (this.scopeHidden.size && this.focusMode === 'hide') || this.connectionsMode === 'hide'
+        const visible = (this.filtering && this.focusMode === 'hide') || this.connectionsMode === 'hide'
             ? allVisible.filter(p => p === focus || (shownIds.get(p)?.length ?? 0) > 0) : allVisible;
         const shownCols = new Set(visible);
         this.shownNow = shownCols;
@@ -1045,8 +1068,8 @@ export class ChronologyView extends ItemView {
             return;
         }
         if (visible.length === 0) {
-            container.createDiv({ cls: 'sl-chrono-empty', text: this.scopeHidden.size && allVisible.length
-                ? 'Nothing in these columns happens in the chosen acts and chapters. Use Acts to show more.'
+            container.createDiv({ cls: 'sl-chrono-empty', text: this.filtering && allVisible.length
+                ? 'Nothing in these columns matches the filter. Change or clear it (the filter button) to show more.'
                 : 'Every column is hidden. Use Columns to show them again.' });
             return;
         }
@@ -1428,7 +1451,7 @@ export class ChronologyView extends ItemView {
         const why = new Map<string, string[]>();
         const target = new Map<string, string>(); // column -> the scene in it that ties back
         const add = (col: string, reason: string, scene: string) => {
-            // Only ties you could see by showing the column: not to scenes the Acts filter hides.
+            // Only ties you could see by showing the column: not to scenes the filter hides.
             if (this.shownNow.has(col) || !this.inScope(scene)) return;
             why.set(col, [...(why.get(col) ?? []), reason]);
             if (!target.has(col) || scene === id) target.set(col, scene);
@@ -2141,6 +2164,15 @@ type ScopeStep = {
     prev: [string, string | undefined] | null;
     next: [string, string | undefined] | null;
 };
+
+/** Whether a scene filter leaves anything out ("All" active states and no other choices doesn't). */
+function isFiltering(f: SceneFilter): boolean {
+    if ((f.activeState ?? 'active') !== 'all') return true;
+    if (f.searchText) return true;
+    if (f.arcAnchorFilter && f.arcAnchorFilter !== 'all') return true;
+    if (Object.values(f.customFields ?? {}).some(v => v.length)) return true;
+    return [f.status, f.act, f.chapter, f.pov, f.characters, f.locations, f.tags].some(v => !!v?.length);
+}
 
 function actKey(s: Scene): string { return s.act === undefined || s.act === null || s.act === '' ? '' : String(s.act); }
 function chapterKey(s: Scene): string { return s.chapter === undefined || s.chapter === null || s.chapter === '' ? '' : String(s.chapter); }
